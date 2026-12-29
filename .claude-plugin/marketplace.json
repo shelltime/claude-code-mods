@@ -19,6 +19,12 @@
       "source": "./plugins/shelltime-usage",
       "description": "/shelltime opens a pane with your AI coding spend, what this project cost and the rate limits of Claude Code, Codex, Grok Build and Antigravity. Warns you when a Claude limit will run out before it resets.",
       "category": "productivity"
+    },
+    {
+      "name": "shelltime-vault-guard",
+      "source": "./plugins/shelltime-vault-guard",
+      "description": "Notices a key pasted into a prompt and offers to save it to ShellTime Vault, so Claude sees only its name. Also stops Claude's commands that would print a secret.",
+      "category": "security"
     }
   ]
 }

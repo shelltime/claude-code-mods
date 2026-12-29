@@ -8,6 +8,7 @@ A mod is a Claude Code plugin made of function hooks: a small TypeScript module 
 | --- | --- |
 | [`shelltime-statusline`](plugins/shelltime-statusline) | The ShellTime statusline (git, model, session and daily cost, quota, agent time, context) above the prompt, in the terminal and the desktop app. Also links PRs opened with `gh pr create` to the session on shelltime.xyz, and reports when the session ends so ShellTime summarizes it right away |
 | [`shelltime-usage`](plugins/shelltime-usage) | `/shelltime` opens a pane with your spend, what this project cost and every agent's rate limits. Also warns you when a Claude limit will run out before it resets |
+| [`shelltime-vault-guard`](plugins/shelltime-vault-guard) | Asks before a key in your prompt is sent, and offers to save it to ShellTime Vault so Claude sees only its name. Also stops commands that would print a secret |
 
 ## What you get
 
@@ -51,15 +52,26 @@ A limit that will run out before it resets says when. For Claude Code's limits y
 
 The [mod's README](plugins/shelltime-usage/README.md) has the keys, the setting that turns the warnings off, and what it sends.
 
+### `shelltime-vault-guard`
+
+![Vault guard asks about a key in a prompt, the prompt as Claude gets it, and Claude being kept from reading a .env file](docs/shelltime-vault-guard.png)
+
+Paste a key into a prompt, and the mod asks before anything is sent. Save it to ShellTime Vault and Claude sees `[OPENAI_API_KEY in Vault]`, along with how to run a command that needs it. The key itself reaches neither Claude nor the session's transcript.
+
+It also keeps Claude from printing secrets: `cat .env`, `gh auth token`, `shelltime vault get … --full` and the like are refused, with a way to do the job without them. `/vault-guard off` turns it off for the session.
+
+The [mod's README](plugins/shelltime-vault-guard/README.md) has what it recognizes, what it can't catch, and what it sends.
+
 ## Install
 
 ```sh
 claude plugin marketplace add shelltime/claude-code-mods
 claude plugin install shelltime-statusline@shelltime
 claude plugin install shelltime-usage@shelltime
+claude plugin install shelltime-vault-guard@shelltime
 ```
 
-Or from inside Claude Code: `/plugin marketplace add shelltime/claude-code-mods`, then `/plugin install shelltime-statusline@shelltime` or `/plugin install shelltime-usage@shelltime`. Each mod works without the other.
+Or from inside Claude Code: `/plugin marketplace add shelltime/claude-code-mods`, then `/plugin install <mod>@shelltime` with a name from above. Each mod works without the others.
 
 The mods read the ShellTime CLI's config (`~/.shelltime/config.*`). Run `shelltime init` once to sign in.
 
@@ -69,6 +81,7 @@ The mods read the ShellTime CLI's config (`~/.shelltime/config.*`). Run `shellti
 claude plugin marketplace update shelltime
 claude plugin update shelltime-statusline@shelltime
 claude plugin update shelltime-usage@shelltime
+claude plugin update shelltime-vault-guard@shelltime
 ```
 
 The first command fetches the latest release from GitHub, the others install it. Restart Claude Code to load it. The desktop app's Code tab uses the same plugins as the terminal, so one update covers both: quit the app (⌘Q) and open it again.
