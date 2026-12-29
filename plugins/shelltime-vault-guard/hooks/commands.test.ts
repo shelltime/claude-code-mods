@@ -127,6 +127,7 @@ test('names the files a command reads', () => {
   expect(files('grep -r KEY')).toEqual([['.', true]])
   expect(files('rg KEY')).toEqual([])
   expect(files('rg --hidden KEY src')).toEqual([['src', true]])
+  expect(files('rg some-user src')).toEqual([['src', false]])
   expect(files('grep -e KEY .env')).toEqual([['.env', false]])
 })
 
@@ -150,6 +151,14 @@ test('a search reads the files its flags leave in', () => {
     'rg -uu -g "config/**" KEY',
     "rg -uu -g '!dev/.env' KEY",
     "rg -uu -g '!.env' -g .env KEY",
+    'rg -g .env KEY',
+    "rg -n -g'*.env' KEY .",
+    "rg --glob='config/**' KEY",
+    'rg --iglob .ENV KEY',
+    'rg -. KEY',
+    'rg -n. KEY',
+    'rg -u -nu KEY',
+    'ag -nu KEY',
     "grep -rn --exclude='\\*env' KEY .",
     "grep -rn --exclude='{.env,.npmrc}' KEY .",
     'grep -rn -- -gcc .',
@@ -168,6 +177,10 @@ test('a search reads the files its flags leave in', () => {
     'grep -rn --exclude-dir=config KEY .',
     "grep -rn --exclude-dir 'd*' KEY .",
     "rg -uu -g '!.env' KEY",
+    "rg -g '!*.ts' KEY",
+    'rg -g "*.ts" KEY',
+    'rg -nu KEY',
+    'rg -- -uu .',
     "rg -uu -g '*.ts' KEY",
     "rg -uu -g '!config/dev/.env' KEY",
     "rg -uu -g '!config' KEY",

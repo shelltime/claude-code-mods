@@ -115,6 +115,24 @@ export const matchesGlob = (name: string, glob: string, hasBraces = true) => glo
 
 const FILTER = /^(--(?:include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir)|-g)(?:=(.*))?$/s
 
+// Whether rg or ag reads hidden files, which they leave out by themselves: told
+// to, or because one of rg's -g may name them. rg takes -u twice for it.
+function readsHidden(words: Word[]): boolean {
+  const all = texts(words.slice(1))
+  const end = all.indexOf('--')
+  const flags = end < 0 ? all : all.slice(0, end)
+  // -nu holds two flags, -tuu one and its value.
+  const short = flags.filter(flag => /^-[abcFHhiIlLnNopPqsSuUvwxz0.]+$/.test(flag)).join('')
+  const unrestricted = short.split('u').length - 1 + flags.filter(flag => flag === '--unrestricted').length
+  if (flags.includes('--hidden')) return true
+  if (nameOf(words[0]) === 'ag') return unrestricted > 0
+  if (short.includes('.') || unrestricted > 1) return true
+  return flags.some((flag, i) => {
+    const [, value = flags[i + 1] ?? ''] = /^(?:-g=?|--i?glob(?:=|$))(.+)?$/s.exec(flag) ?? [flag, '!']
+    return !value.startsWith('!')
+  })
+}
+
 // Whether a search reads a file, by its --include, --exclude, --exclude-dir and
 // rg's -g, the last that matches deciding. path is the file from the current
 // folder, which rg's globs with a / start at; below, from the searched one.
@@ -138,12 +156,14 @@ export function searchesFile({ words }: Command, path: string, below = path): bo
       continue
     }
     const isOut = /^--(exclude|ignore)/.test(flag) || (!flag.startsWith('--include') && value.startsWith('!'))
-    const glob = value.replace(/^!/, '').replace(/\/$/, '')
+    const given = value.replace(/^!/, '').replace(/\/$/, '')
+    const glob = flag === '--iglob' ? given.toLowerCase() : given
     const isFolderGlob = value.endsWith('/')
     const isWholePath = glob.includes('/') && !/^--(in|ex)clude$/.test(flag)
     const names = [...(isFolderGlob ? [] : [isWholePath ? path : name]), ...(isOut && !/clude$/.test(flag) ? (isWholePath ? parents : folders) : [])]
     const pattern = globPattern(isWholePath ? glob.replace(/^\//, '') : glob, hasBraces)
-    if (names.some(one => pattern.test(one))) isRead = !isOut
+    const isMatch = (one: string) => pattern.test(flag === '--iglob' ? one.toLowerCase() : one)
+    if (names.some(isMatch)) isRead = !isOut
     isFirstIn ??= !isOut
     hasIn ||= !isOut
   }
@@ -281,8 +301,7 @@ function sources(command: Command, stages: Command[], known: ReadonlySet<string>
   const isRecursive = GREP.test(name) && (name === 'rg' || name === 'ag' || hasFlag(words, 'r', /^--(dereference-)?recursive/) || hasFlag(words, 'R', /^--dereference/))
   const hasOwnPattern = / (-e|--regexp|--expression)( |$)/.test(said)
   const files = argumentsOf(words).slice(HAS_SCRIPT.test(name) && !hasOwnPattern ? 1 : 0)
-  // rg and ag leave hidden files out unless told otherwise.
-  const isFolderRead = isRecursive && (name.length > 2 || /(--hidden|--no-ignore|-u)/.test(said))
+  const isFolderRead = isRecursive && (name.length > 2 || readsHidden(words))
   if (isFolderRead && files.length === 0) files.push('.')
   return [...files, ...command.inputs].map(path => ({
     kind: 'file',
