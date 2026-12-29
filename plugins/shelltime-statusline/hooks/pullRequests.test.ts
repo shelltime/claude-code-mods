@@ -2,7 +2,7 @@ import { expect, mock, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On, ToolCallResult } from 'claude-code'
 
-import { createdPullRequestUrls, extractPullRequestUrls, isPrCreateCommand } from './pullRequests'
+import { createdPullRequestUrls, extractPullRequestUrls, isPrCreateCommand, mcpPullRequestUrls } from './pullRequests'
 
 const CLI = '/home/me/.shelltime/bin/shelltime'
 const PR_1 = 'https://github.com/shelltime/cli/pull/318'
@@ -63,6 +63,59 @@ test('spots gh pr create and the PR URLs it printed', () => {
   expect(createdPullRequestUrls('gh pr create', `${PR_1}\n`)).toEqual([PR_1])
   expect(createdPullRequestUrls('gh pr view 1', `${PR_1}\n`)).toEqual([])
   expect(createdPullRequestUrls('gh pr create', '')).toEqual([])
+})
+
+test('spots a pull request opened with gh api', () => {
+  for (const command of [
+    `gh api repos/shelltime/cli/pulls -f title="a; b | c" -f head=x -f base=main --jq .html_url`,
+    `R=repos/shelltime/cli; git push && U=$(gh api $R/pulls -f head=x -F body=@pr.md -q .html_url); echo "$U"`,
+    `gh api --method POST /repos/shelltime/cli/pulls \\\n  --input body.json`,
+    `gh api -XPOST "repos/{owner}/{repo}/pulls" --raw-field=head=x`,
+  ]) {
+    expect(createdPullRequestUrls(command, `${PR_1}\n`)).toEqual([PR_1])
+  }
+
+  for (const command of [
+    `gh api repos/shelltime/cli/pulls --jq '.[0].html_url'`,
+    `gh api "repos/shelltime/cli/pulls?state=all" --jq '.[0].html_url'`,
+    `gh api -X GET repos/shelltime/cli/pulls -f state=all`,
+    `gh api -X PATCH repos/shelltime/cli/pulls/318 -f title=x`,
+    `gh api repos/shelltime/cli/pulls/318/comments -f body=x`,
+    `gh api repos/shelltime/cli/pulls; echo -f`,
+  ]) {
+    expect(createdPullRequestUrls(command, `${PR_1}\n`)).toEqual([])
+  }
+})
+
+test('takes only the pull request a gh api call opened from what it printed', () => {
+  const create = 'gh api repos/shelltime/cli/pulls -f head=x -f base=main'
+  const answer = JSON.stringify({ url: 'https://api.github.com/repos/shelltime/cli/pulls/318', html_url: PR_1, body: `Follows ${PR_2}` })
+  expect(createdPullRequestUrls(create, answer)).toEqual([PR_1])
+  expect(createdPullRequestUrls(create, '318\n')).toEqual([])
+
+  // Which of the two it opened can't be told.
+  expect(createdPullRequestUrls(create, `${PR_1}\n${PR_2}\n`)).toEqual([])
+  expect(createdPullRequestUrls(`${create}; gh pr create --fill`, `${PR_1}\n${PR_2}\n`)).toEqual([PR_1, PR_2])
+})
+
+test("spots the GitHub MCP server's create_pull_request", () => {
+  expect(mcpPullRequestUrls('mcp__github__create_pull_request', JSON.stringify({ id: '1', url: PR_1 }))).toEqual([PR_1])
+  expect(mcpPullRequestUrls('mcp__github__get_pull_request', JSON.stringify({ html_url: PR_1 }))).toEqual([])
+  expect(mcpPullRequestUrls('Bash', PR_1)).toEqual([])
+})
+
+test('links a PR the GitHub MCP server opened, and none it could not', async ($, on) => {
+  const { clock, shell, runs } = world(on)
+  const call = { tool: 'mcp__github__create_pull_request', owner: 'shelltime', repo: 'cli', title: 'x' } as const
+
+  shell.answer = { isError: true, result: PR_2, text: PR_2 }
+  await $.tool.call(call)
+  const text = JSON.stringify({ id: '1', url: PR_1 })
+  shell.answer = { result: text, text }
+  await $.tool.call(call)
+  await clock.settle()
+
+  expect(runs).toEqual([[CLI, 'cc', 'pr', '--session-id', 'sess-1', PR_1]])
 })
 
 test('links every PR a gh pr create printed to the session, once', async ($, on) => {

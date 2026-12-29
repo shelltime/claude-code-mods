@@ -14,7 +14,7 @@ import {
 import type { ApiRequest, ApiResponse } from './api'
 import { BASE_FILES, LOCAL_FILES, formatOf, mergeConfig, parseShellTimeConfig, resolveConfig } from './config'
 import type { ShellTimeConfig } from './config'
-import { ccPrArgs, createdPullRequestUrls } from './pullRequests'
+import { ccPrArgs, createdPullRequestUrls, mcpPullRequestUrls } from './pullRequests'
 import { buildSegments, displayModelName } from './segments'
 import { StatusRow } from './ui/desktop'
 import { StatusLine } from './ui/terminal'
@@ -143,8 +143,8 @@ async function runShelltime($: EngineInterface, args: readonly string[]) {
   throw notFound
 }
 
-// Links PRs opened by `gh pr create` to the session: `shelltime cc pr` hands
-// them to the daemon, which sends them to ShellTime.
+// Links PRs the session opened to it: `shelltime cc pr` hands them to the
+// daemon, which sends them to ShellTime.
 async function linkPullRequests($: EngineInterface, sessionId: string, urls: readonly string[]) {
   const fresh = urls.filter(url => !sentPullRequests.has(`${sessionId}\n${url}`))
   if (sessionId === '' || fresh.length === 0) return
@@ -155,6 +155,16 @@ async function linkPullRequests($: EngineInterface, sessionId: string, urls: rea
     for (const url of fresh) sentPullRequests.delete(`${sessionId}\n${url}`)
     logOnce($, 'pull-request link', err)
   }
+}
+
+// Links what a tool call opened, in the background: the hook never holds up or
+// changes the tool's result.
+function linkInBackground($: EngineInterface, urls: readonly string[]) {
+  if (urls.length === 0) return
+  void $.session.id().then(
+    sessionId => linkPullRequests($, sessionId, urls),
+    err => logOnce($, 'pull-request link', err),
+  )
 }
 
 // Tells ShellTime the session is over, so it summarizes the session and
@@ -280,9 +290,12 @@ export const register: Register = on => {
   })
 
   on('tool.call', async ($, e, next) => {
-    const result = await next(e)
+    const ran = await next(e)
     schedule($)
-    return result
+    if (ran.deny === undefined && ran.isError !== true) {
+      linkInBackground($, mcpPullRequestUrls(e.tool, ran.text ?? ''))
+    }
+    return ran
   })
 
   // tool.call, not classic.PostToolUse: on Team and Enterprise plans the
@@ -294,13 +307,7 @@ export const register: Register = on => {
     // one opened nothing to link.
     const urls =
       ran.deny === undefined && ran.isError !== true ? createdPullRequestUrls(e.command, ran.result.stdout) : []
-    // In the background: the hook never holds up or changes the tool's result.
-    if (urls.length > 0) {
-      void $.session.id().then(
-        sessionId => linkPullRequests($, sessionId, urls),
-        err => logOnce($, 'pull-request link', err),
-      )
-    }
+    linkInBackground($, urls)
     return ran
   })
 
