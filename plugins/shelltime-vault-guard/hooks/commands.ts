@@ -61,9 +61,14 @@ const nameOf = (word: Word | undefined) => (word?.text ?? '').replace(/^.*\//, '
 const texts = (words: Word[]) => words.map(word => word.text)
 const line = (words: Word[]) => [nameOf(words[0]), ...texts(words.slice(1))].join(' ')
 
-function flagsOf(words: Word[]): string[] {
-  return texts(words.slice(1)).filter(text => text.startsWith('-'))
+// The words up to a --, after which none is a flag.
+function optionsOf(words: Word[]): string[] {
+  const all = texts(words.slice(1))
+  const end = all.indexOf('--')
+  return end < 0 ? all : all.slice(0, end)
 }
+
+const flagsOf = (words: Word[]) => optionsOf(words).filter(text => text.startsWith('-'))
 
 const hasFlag = (words: Word[], short: string, long: RegExp) =>
   flagsOf(words).some(flag => (/^-[^-]/.test(flag) && flag.includes(short)) || long.test(flag))
@@ -75,17 +80,18 @@ function argumentsOf(words: Word[]): string[] {
   const takesValue = VALUE_FLAGS[SAME_FLAGS[name] ?? name]
   for (let i = 0; i < all.length; i++) {
     const arg = all[i] ?? ''
+    if (arg === '--') return [...args, ...all.slice(i + 1)]
     if (takesValue?.test(arg)) i++
-    else if (arg !== '--' && !/^-./.test(arg)) args.push(arg)
+    else if (!/^-./.test(arg)) args.push(arg)
   }
   return args
 }
 
 // What a grep looks for; undefined when a file says so.
 function patternOf(words: Word[]): string | undefined {
-  const all = texts(words.slice(1))
+  const all = optionsOf(words)
   const given: string[] = []
-  for (let i = 0; i < all.length && all[i] !== '--'; i++) {
+  for (let i = 0; i < all.length; i++) {
     const [, flag, value] = /^(-[EFGHLPRTUabchilnoqrsvwxyz0-9]*[ef]|--(?:regexp|file)(?:=|$))(.*)$/s.exec(all[i] ?? '') ?? []
     if (flag === undefined) continue
     if (/^--file|^-[^-]*f$/.test(flag)) return
@@ -125,9 +131,7 @@ const FILTER = /^(--(?:include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir)
 // Whether rg or ag reads hidden files, which they leave out by themselves: told
 // to, or because one of rg's -g may name them. rg takes -u twice for it.
 function readsHidden(words: Word[]): boolean {
-  const all = texts(words.slice(1))
-  const end = all.indexOf('--')
-  const flags = end < 0 ? all : all.slice(0, end)
+  const flags = optionsOf(words)
   // -nu holds two flags, -tuu one and its value.
   const short = flags.filter(flag => /^-[abcFHhiIlLnNopPqsSuUvwxz0.]+$/.test(flag)).join('')
   const unrestricted = short.split('u').length - 1 + flags.filter(flag => flag === '--unrestricted').length

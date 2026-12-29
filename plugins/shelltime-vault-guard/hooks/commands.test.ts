@@ -140,6 +140,9 @@ test('names the files a command reads', () => {
   for (const pattern of ['-e KEY', '-eKEY', '--regexp=KEY', '-f words', '-fkeys', '--file words', '--file=words', '-nf words']) {
     expect(files(`grep ${pattern} .env`), pattern).toEqual([['.env', false]])
   }
+  expect(files('grep -rn -- -gcc src')).toEqual([['src', true]])
+  expect(files('rg -- -uu src')).toEqual([['src', false]])
+  expect(files('grep -- -r .env')).toEqual([['.env', false]])
   expect(files('jq -e .env package.json')).toEqual([['package.json', false]])
 })
 
@@ -192,7 +195,6 @@ test('a search reads the files its flags leave in', () => {
     "rg -g '!*.ts' KEY",
     'rg -g "*.ts" KEY',
     'rg -nu KEY',
-    'rg -- -uu .',
     "rg -uu -g '*.ts' KEY",
     "rg -uu -g '!config/dev/.env' KEY",
     "rg -uu -g '!config' KEY",

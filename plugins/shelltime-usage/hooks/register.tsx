@@ -113,9 +113,8 @@ async function loadLocal($: EngineInterface) {
   }))
 }
 
-async function loadProject($: EngineInterface, config: ShellTimeConfig, overview: Overview, now: number) {
+async function loadProject($: EngineInterface, config: ShellTimeConfig, overview: Overview, cwd: string, now: number) {
   const { range } = overview.usage
-  const cwd = await $.session.cwd()
   const edge = findProject(overview.projects, await currentRepository($, cwd), cwd)
   if (edge === undefined) return null
   const res = await send($, projectRequest(config, edge.id, range, now, timezone()))
@@ -163,9 +162,10 @@ async function load($: EngineInterface, range: RangeKey) {
     })
 
     let project: UsageView['project']
-    const place = `${overview.login} ${await $.session.cwd()}`
+    const cwd = await $.session.cwd()
+    const place = `${overview.login} ${cwd}`
     try {
-      project = await loadProject($, config, overview, now)
+      project = await loadProject($, config, overview, cwd, now)
       if (isLatest()) projectLoaded = { place, at: now }
     } catch (err) {
       logOnce($, 'project', err)
