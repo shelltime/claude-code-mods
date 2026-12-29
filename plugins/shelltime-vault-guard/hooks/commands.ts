@@ -47,7 +47,7 @@ const READERS = /^(cat|bat|batcat|head|tail|less|more|nl|tac|rev|strings|xxd|od|
 const HAS_SCRIPT = /^(jq|yq|sed|awk|gawk|tr|grep|egrep|fgrep|rg|ag)$/
 // Flags whose value is the next word.
 const VALUE_FLAGS: Record<string, RegExp> = {
-  grep: /^(-[efABCmgt]|--(regexp|file|include|exclude|exclude-dir|glob|type|max-count|context))$/,
+  grep: /^(-[efABCmgt]|--(regexp|file|include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir|type|max-count|context))$/,
   head: /^(-[nc]|--(lines|bytes))$/,
   cut: /^-[dfcb]$/,
   sort: /^-[kt]$/,
@@ -87,24 +87,63 @@ function patternOf(words: Word[]): string {
   return (flag < 0 ? argumentsOf(words)[0] : all[flag + 1]) ?? ''
 }
 
-const globPattern = (glob: string) =>
-  new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+// A glob as the shell, grep and rg read it: * and ? stop at a /, ** doesn't.
+function globPattern(glob: string): RegExp {
+  let open = 0
+  const source = glob.replace(/\*\*\/|\*\*|\[!?[^\]]+\]|[\s\S]/g, part => {
+    if (part === '**/') return '(?:.*/)?'
+    if (part === '**') return '.*'
+    if (part === '*') return '[^/]*'
+    if (part === '?') return '[^/]'
+    if (part.length > 1) return part.replace(/\\/g, '\\\\').replace(/^\[!/, '[^')
+    if (part === '{') return open++, '(?:'
+    if (part === '}' && open > 0) return open--, ')'
+    if (part === ',' && open > 0) return '|'
+    return part.replace(/[.+^${}()|[\]\\]/, '\\$&')
+  })
+  try {
+    return new RegExp(`^${source}${')'.repeat(open)}$`)
+  } catch {
+    // [z-a]: matches nothing
+    return /$^/
+  }
+}
 
-// Whether a name matches a shell's * and ?.
 export const matchesGlob = (name: string, glob: string) => globPattern(glob).test(name)
 
-// Whether a search through a folder reads a file of this name, by its --include,
-// --exclude and rg's -g. A glob of a whole path is taken to let it through.
-export function searchesFile({ words }: Command, name: string): boolean {
+const FILTER = /^(--(?:include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir)|-g)(?:=(.*))?$/s
+
+// Whether a search reads a file, by its --include, --exclude, --exclude-dir and
+// rg's -g, the last that matches deciding. path is the file from the current
+// folder, which rg's globs with a / start at; below, from the searched one.
+export function searchesFile({ words }: Command, path: string, below = path): boolean {
   const all = texts(words)
-  const globs = all.flatMap((text, i) => {
-    const [, flag = '', value = all[i + 1] ?? ''] = /^(--include|--exclude|--glob|-g)(?:=(.*))?$/.exec(text) ?? /^(-g)(.+)$/.exec(text) ?? []
-    if (flag === '' || value.includes('/') || /[{[]/.test(value)) return []
-    const isOut = flag === '--exclude' || value.startsWith('!')
-    return [{ isOut, isMatch: matchesGlob(name, value.replace(/^!/, '')) }]
-  })
-  const kept = globs.filter(({ isOut }) => !isOut)
-  return !globs.some(({ isOut, isMatch }) => isOut && isMatch) && (kept.length === 0 || kept.some(({ isMatch }) => isMatch))
+  const folders = below.split('/')
+  const name = folders.pop() ?? ''
+  const parents = path.split('/').map((_, i, parts) => parts.slice(0, i).join('/'))
+  let isRead: boolean | undefined
+  let isFirstIn: boolean | undefined
+  let hasIn = false
+  for (const [i, text] of all.entries()) {
+    const [, flag = '', value = all[i + 1] ?? ''] = FILTER.exec(text) ?? /^(-g)(.+)$/s.exec(text) ?? []
+    if (flag === '') continue
+    if (flag === '--exclude-dir') {
+      const glob = value.replace(/\/+$/, '')
+      if (folders.some(folder => matchesGlob(folder, glob))) return false
+      continue
+    }
+    const isOut = /^--(exclude|ignore)/.test(flag) || (!flag.startsWith('--include') && value.startsWith('!'))
+    const glob = value.replace(/^!/, '').replace(/\/$/, '')
+    const isFolderGlob = value.endsWith('/')
+    const isWholePath = glob.includes('/') && !/^--(in|ex)clude$/.test(flag)
+    const names = [...(isFolderGlob ? [] : [isWholePath ? path : name]), ...(isOut && !/clude$/.test(flag) ? (isWholePath ? parents : folders) : [])]
+    const pattern = globPattern(isWholePath ? glob.replace(/^\//, '') : glob)
+    if (names.some(one => pattern.test(one))) isRead = !isOut
+    isFirstIn ??= !isOut
+    hasIn ||= !isOut
+  }
+  // What none of them names: grep goes by its first, rg by whether any lets in.
+  return isRead ?? !(/grep$/.test(nameOf(words[0])) ? isFirstIn === true : hasIn)
 }
 
 // What a filter lets through of a text; undefined when it prints none of it.
@@ -266,6 +305,9 @@ function followPipeline(pipeline: Pipeline, after: Command[], known: ReadonlySet
   })
 }
 
+// Whether a command may show lines of files it finds itself, git grep's too.
+export const isSearch = (source: string) => /\b([ef]?grep|rg|ag)\b/.test(source)
+
 export function findLeaks(source: string): Leak[] {
   return follow(parseShell(source), [], new Set())
 }
@@ -281,7 +323,8 @@ export function leaksFile(path: string, contents: string, stages: Command[]): bo
 // lines are `path:12:text`, with - in place of : around a match.
 export function secretInResult(content: string): string | undefined {
   const shown = new Map<string, string[]>()
-  for (const row of content.split('\n')) {
+  // Without the colors of --color=always.
+  for (const row of content.replace(/\x1b\[[\d;]*[mK]/g, '').split('\n')) {
     const end = row.includes(':') ? row.indexOf(':') : row.length
     const path = [...row.slice(0, end + 1).matchAll(/[:-]/g)].map(({ index }) => row.slice(0, index)).find(isSecretFile)
     if (path === undefined) continue

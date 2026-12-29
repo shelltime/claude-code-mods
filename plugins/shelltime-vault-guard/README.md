@@ -43,7 +43,7 @@ Commands that only use a secret run as before: `source .env && npm start`, `gh a
 
 ## What it doesn't catch
 
-It is a safety net, not a guarantee. It can't see a key whose shape it doesn't know, a key in a picture or an attached file, the contents of a file you mention with `@`, or what your own `!` commands print. A script that prints a secret gets past it too. With `claude -p` there is nobody to ask, so a prompt goes through as it is; the command guard still works.
+It is a safety net, not a guarantee. It can't see a key whose shape it doesn't know, a key in a picture or an attached file, the contents of a file you mention with `@`, or what your own `!` commands print. A script that prints a secret gets past it too. A search through folders is checked before it runs, leaving out `.git`, `node_modules` and all past the first 1,000 folders; those are caught in what it shows, unless the file's name isn't in it (`grep -h`). With `claude -p` there is nobody to ask, so a prompt goes through as it is; the command guard still works.
 
 ## Install
 

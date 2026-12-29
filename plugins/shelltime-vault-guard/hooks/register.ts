@@ -2,7 +2,7 @@ import type { EngineInterface, PromptSubmitInput, Register } from 'claude-code'
 
 import { VAULT_NAME, assertOk, findSaved, freeName, listRequest, parseItems, saveRequest } from './api'
 import type { ApiRequest, ApiResponse, VaultItem } from './api'
-import { findLeaks, leaksFile, matchesGlob, searchesFile, secretInResult } from './commands'
+import { findLeaks, isSearch, leaksFile, matchesGlob, searchesFile, secretInResult } from './commands'
 import type { Leak } from './commands'
 import { BASE_FILES, LOCAL_FILES, formatOf, mergeConfig, parseShellTimeConfig, resolveConfig } from './config'
 import type { ShellTimeConfig } from './config'
@@ -19,9 +19,11 @@ const OFF_HINT = 'Only the person can allow it, by typing /vault-guard off.'
 
 // Larger files are not worth holding a tool call up for.
 const MAX_FILE_BYTES = 1024 * 1024
-// Nor are more folders than this, or those that hold other people's code.
+// Nor are more folders than this, or those that hold other people's code. What a
+// search shows is read once more after it ran, so these are checked there.
 const MAX_FOLDERS = 1000
-const UNSEARCHED = new Set(['.git', 'node_modules'])
+const FOLDERS_AT_ONCE = 50
+const UNSEARCHED = /\/(\.git|node_modules)$|^\/(proc|sys|dev)$/
 
 type FileLeak = Extract<Leak, { kind: 'file' }>
 
@@ -154,10 +156,12 @@ async function readSmall($: EngineInterface, path: string): Promise<string> {
 }
 
 const absolute = (path: string, cwd: string, home: string) => {
-  if (path === '~' || path.startsWith('~/')) return home + path.slice(1)
-  const given = path.replace(/^\$(HOME|\{HOME\})(?=\/|$)/, home)
+  const given = home === '' ? path : path.replace(/^(~|\$HOME|\$\{HOME\})(?=\/|$)/, home)
   return given.startsWith('/') ? given : `${cwd}/${given.replace(/^(\.\/)+/, '')}`
 }
+
+// A path as a command run in cwd would name it.
+const relative = (path: string, cwd: string) => (path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path)
 
 const list = async ($: EngineInterface, dir: string) => {
   try {
@@ -171,12 +175,13 @@ const list = async ($: EngineInterface, dir: string) => {
 // The files of a folder and the folders in it, nearest first.
 async function filesUnder($: EngineInterface, folder: string): Promise<string[]> {
   const files: string[] = []
-  let left = MAX_FOLDERS
-  for (let folders = [folder]; folders.length > 0 && left > 0; ) {
-    const entries = (await Promise.all(folders.slice(0, left).map(dir => list($, dir)))).flat()
-    left -= folders.length
+  const folders = [folder]
+  for (let next = 0; next < folders.length && next < MAX_FOLDERS; ) {
+    const batch = folders.slice(next, next + FOLDERS_AT_ONCE)
+    next += batch.length
+    const entries = (await Promise.all(batch.map(dir => list($, dir)))).flat()
     files.push(...entries.filter(({ kind }) => kind === 'file').map(({ path }) => path))
-    folders = entries.filter(({ kind, name }) => kind === 'dir' && !UNSEARCHED.has(name)).map(({ path }) => path)
+    folders.push(...entries.filter(({ kind, path }) => kind === 'dir' && !UNSEARCHED.test(path)).map(({ path }) => path))
   }
   return files
 }
@@ -194,22 +199,17 @@ async function filesOf($: EngineInterface, { path: given, isFolder, stages }: Fi
         .map(entry => entry.path)
     : [path]
   const [search] = stages
-  const found = isFolder
-    ? (await Promise.all(named.map(folder => filesUnder($, folder))))
-        .flat()
-        .filter(file => search === undefined || searchesFile(search, file.slice(file.lastIndexOf('/') + 1)))
-    : []
+  const foundIn = async (folder: string) =>
+    (await filesUnder($, folder)).filter(file => search === undefined || searchesFile(search, relative(file, cwd), relative(file, folder)))
+  const found = isFolder ? (await Promise.all(named.map(foundIn))).flat() : []
   return [...named, ...found].filter(isSecretFile)
 }
 
-// A path as a command run in cwd would name it.
-const relative = (path: string, cwd: string) => (path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path)
-
-async function shows($: EngineInterface, leak: FileLeak): Promise<string | undefined> {
+async function shows($: EngineInterface, leak: FileLeak): Promise<{ name: string; isFound: boolean } | undefined> {
   const [cwd, home] = await Promise.all([$.session.cwd(), $.env.get('HOME')])
   for (const file of await filesOf($, leak, cwd, home ?? '')) {
     try {
-      if (leaksFile(file, await readSmall($, file), leak.stages)) return relative(file, cwd)
+      if (leaksFile(file, await readSmall($, file), leak.stages)) return { name: relative(file, cwd), isFound: leak.isFolder && file !== absolute(leak.path, cwd, home ?? '') }
     } catch {
       // not there, so the command shows nothing of it either
     }
@@ -217,14 +217,28 @@ async function shows($: EngineInterface, leak: FileLeak): Promise<string | undef
   return undefined
 }
 
-const fileDenial = (name: string, isSearch = false) =>
-  `This would put the secrets in ${name} into the conversation. ${isSearch ? 'Leave that file out of the search. ' : ''}See the names alone with \`cut -d= -f1 ${name}\`, and change one with sed -i or by appending. ${OFF_HINT}`
+const quoted = (word: string) => (/^[\w@%+=:,./~-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`)
+
+const fileDenial = (name: string, howToSkip = '') =>
+  `This would put the secrets in ${name} into the conversation. ${howToSkip}See the names alone with \`cut -d= -f1 ${quoted(name)}\`, and change one with sed -i or by appending. ${OFF_HINT}`
+
+// How to search the rest: by the file's own name, which every glob takes.
+function searchDenial(name: string, tool: 'Bash' | 'Grep'): string {
+  const file = name.slice(name.lastIndexOf('/') + 1)
+  return fileDenial(name, `Leave it out of the search with ${tool === 'Grep' ? `the glob \`!${file}\`` : `\`--exclude=${quoted(file)}\`, or \`-g ${quoted(`!${file}`)}\` for rg`}. `)
+}
+
+// What a search shows is known for certain once it has run.
+async function checkResult($: EngineInterface, content: string, tool: 'Bash' | 'Grep'): Promise<string | undefined> {
+  const name = secretInResult(content)
+  return name === undefined ? undefined : searchDenial(relative(name.replace(/^\.\//, ''), await $.session.cwd()), tool)
+}
 
 async function checkCommand($: EngineInterface, command: string): Promise<string | undefined> {
   for (const leak of findLeaks(command)) {
     if (leak.kind === 'command') return `This would print ${leak.what} into the conversation. Instead, ${leak.instead}. ${OFF_HINT}`
-    const name = await shows($, leak)
-    if (name !== undefined) return fileDenial(name, leak.isFolder)
+    const shown = await shows($, leak)
+    if (shown !== undefined) return shown.isFound ? searchDenial(shown.name, 'Bash') : fileDenial(shown.name)
   }
   return undefined
 }
@@ -296,8 +310,13 @@ export const register: Register = (on, options) => {
     // A check that fails lets the call through: this guards against accidents,
     // and a session that can't run a command is worse.
     on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
-      const deny = isOn ? await checkCommand($, e.command) : undefined
-      return deny === undefined ? next(e) : { deny }
+      if (!isOn) return next(e)
+      const deny = await checkCommand($, e.command)
+      if (deny !== undefined) return { deny }
+      const answer = await next(e)
+      if (!isSearch(e.command) || answer.deny !== undefined || answer.isError === true) return answer
+      const shown = await checkResult($, answer.result.stdout ?? '', 'Bash')
+      return shown === undefined ? answer : { deny: shown }
     })
     on('tool.call', { tool: 'Read' }, async ($, e, next) => {
       const deny = isOn ? await checkFile($, e.file_path) : undefined
@@ -310,8 +329,8 @@ export const register: Register = (on, options) => {
       // Which files a search through a folder shows is known once it has run.
       const answer = await next(e)
       const content = answer.deny === undefined && answer.isError !== true ? answer.result.content : undefined
-      const name = content === undefined ? undefined : secretInResult(content)
-      return name === undefined ? answer : { deny: fileDenial(relative(name, await $.session.cwd()), true) }
+      const shown = content === undefined ? undefined : await checkResult($, content, 'Grep')
+      return shown === undefined ? answer : { deny: shown }
     })
   }
 }

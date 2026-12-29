@@ -133,13 +133,41 @@ test('reads any text to its end', () => {
   }
 })
 
+// As grep 3.11 and rg read them.
 test('a search reads the files its flags leave in', () => {
-  const reads = (command: string, name = '.env') =>
-    findLeaks(command).some(leak => leak.kind === 'file' && leak.stages[0] !== undefined && searchesFile(leak.stages[0], name))
-  for (const command of ['grep -rn KEY .', 'grep -rn --include=".env*" KEY .', 'grep -rn --exclude=*.md KEY .', 'rg -uu -g "config/**" KEY']) {
+  const reads = (command: string) =>
+    findLeaks(command).some(leak => leak.kind === 'file' && leak.stages[0] !== undefined && searchesFile(leak.stages[0], 'config/dev/.env'))
+  for (const command of [
+    'grep -rn KEY .',
+    'grep -rn --include=".env*" KEY .',
+    'grep -rn --exclude=*.md KEY .',
+    'grep -rn --exclude=config/dev/.env KEY .',
+    'grep -rn --exclude-dir=config/dev KEY .',
+    "grep -rn --exclude=.env --include='*' KEY .",
+    'rg -uu -g "config/**" KEY',
+    "rg -uu -g '!dev/.env' KEY",
+    "rg -uu -g '!.env' -g .env KEY",
+  ]) {
     expect(reads(command), command).toBe(true)
   }
-  for (const command of ['grep -rn --include="*.ts" KEY .', 'grep -rn --include "*.ts" KEY .', 'grep -rn --exclude=.env KEY .', "rg -uu -g '!.env' KEY", "rg -uu -g '*.ts' KEY"]) {
+  for (const command of [
+    'grep -rn --include="*.ts" KEY .',
+    'grep -rn --include "*.ts" KEY .',
+    'grep -rn --exclude=.env KEY .',
+    "grep -rn --exclude='.*' KEY .",
+    'grep -rn --exclude-dir=config KEY .',
+    "grep -rn --exclude-dir 'd*' KEY .",
+    "rg -uu -g '!.env' KEY",
+    "rg -uu -g '*.ts' KEY",
+    "rg -uu -g '!config/dev/.env' KEY",
+    "rg -uu -g '!config' KEY",
+    "rg -uu -g '!dev/' KEY",
+    "rg -uu -g '!config/dev' KEY",
+    "rg -uu -g '!**/dev/**' KEY",
+    "rg -uu -g '!{.env,*.ts}' KEY",
+    "rg -uu -g '!.[a-e]nv' KEY",
+    'ag -u --ignore .env KEY',
+  ]) {
     expect(reads(command), command).toBe(false)
   }
 })
@@ -150,5 +178,6 @@ test('finds the secret file a search result shows', () => {
   expect(secretInResult('.env.local:DB_PASSWORD=q8Zt3nWv')).toBe('.env.local')
   expect(secretInResult('config/.env:1:PORT=3000\nconfig/.env.example:2:DB_PASSWORD=')).toBeUndefined()
   expect(secretInResult('src/a.ts:3:reads config/.env: DB_PASSWORD=q8Zt3nWv')).toBeUndefined()
+  expect(secretInResult('\x1b[35mconfig/.env\x1b[m\x1b[36m:\x1b[m2:DB_PASSWORD=q8Zt3nWv')).toBe('config/.env')
   expect(secretInResult('')).toBeUndefined()
 })
