@@ -3,12 +3,7 @@
 // `shelltime cc pr` (shelltime/cli commands/cc_pr.go), which hands them to the
 // daemon.
 
-const PR_CREATE = /\bgh\s+pr\s+create\b/
 const PR_URL = /https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/pull\/\d+/g
-
-export function isPrCreateCommand(command: string): boolean {
-  return PR_CREATE.test(command)
-}
 
 // `gh pr create` prints the new PR's URL on stdout; a command chaining several
 // prints one each. Distinct URLs, in the order they were printed.
@@ -16,40 +11,121 @@ export function extractPullRequestUrls(stdout: string): string[] {
   return [...new Set(stdout.match(PR_URL) ?? [])]
 }
 
-// The arguments of each `gh api` call in a command. Quotes and escapes are
-// followed, so a `;` in a title doesn't end the call.
-function ghApiCalls(command: string): string[][] {
-  return command
-    .split(/\bgh\s+api\s+/)
-    .slice(1)
-    .map(rest => {
-      const args = ['']
-      let quote = ''
-      for (let i = 0; i < rest.length; i++) {
-        const char = rest.charAt(i)
-        if (char === '\\' && quote !== "'") {
-          i++
-          if (rest.charAt(i) !== '\n') args[args.length - 1] += rest.charAt(i)
-        } else if (quote !== '') {
-          if (char === quote) quote = ''
-          else args[args.length - 1] += char
-        } else if (char === '"' || char === "'") {
-          quote = char
-        } else if (/[\n;|&)`]/.test(char)) {
-          break
-        } else if (/\s/.test(char)) {
-          args.push('')
-        } else {
-          args[args.length - 1] += char
+// The words of each command a shell script runs, unquoted, including those in
+// `$(…)` and `sh -c '…'`. Quoted text, comments and here-documents are not
+// commands, so a title that names `gh pr create` isn't one.
+function shellCalls(script: string): string[][] {
+  const calls: string[][] = []
+  const hereDocs: string[] = []
+  let i = 0
+
+  // Reads commands up to `close`, the end of a substitution.
+  const read = (close: string): void => {
+    let words: string[] = []
+    let word: string | undefined
+    const endWord = () => {
+      if (word !== undefined) words.push(word)
+      word = undefined
+    }
+    const endCall = () => {
+      endWord()
+      if (words.length > 0) calls.push(words)
+      words = []
+    }
+
+    while (i < script.length) {
+      const char = script.charAt(i++)
+      const next = script.charAt(i)
+      if (char === close) break
+      if (char === '\\') {
+        i++
+        if (next !== '\n') word = (word ?? '') + next
+      } else if (char === "'") {
+        const end = script.indexOf("'", i)
+        word = (word ?? '') + script.slice(i, end < 0 ? undefined : end)
+        i = end < 0 ? script.length : end + 1
+      } else if (char === '"') {
+        word = (word ?? '') + readQuoted()
+      } else if (char === '`' || (char === '$' && next === '(')) {
+        if (char === '$') i++
+        read(char === '$' ? ')' : '`')
+        word = `${word ?? ''}$()`
+      } else if (char === '#' && word === undefined) {
+        const end = script.indexOf('\n', i)
+        i = end < 0 ? script.length : end
+      } else if (char === '<' && next === '<') {
+        endWord()
+        const start = /^<(<|-?[ \t]*(['"]?)([\w.-]+)\2)/.exec(script.slice(i, i + 100))
+        if (start?.[3] !== undefined) hereDocs.push(start[3])
+        i += start?.[0].length ?? 1
+      } else if (char === '\n') {
+        endCall()
+        for (const end of hereDocs.splice(0)) {
+          let line: string | undefined
+          while (i < script.length && line !== end) {
+            const newline = script.indexOf('\n', i)
+            line = script.slice(i, newline < 0 ? undefined : newline).trim()
+            i = newline < 0 ? script.length : newline + 1
+          }
         }
+      } else if (char === '(') {
+        endCall()
+        read(')')
+      } else if (char === '&' && (next === '>' || script.charAt(i - 2) === '>')) {
+        word = (word ?? '') + char // 2>&1
+      } else if (/[;|&)]/.test(char)) {
+        endCall()
+      } else if (/\s/.test(char)) {
+        endWord()
+      } else {
+        word = (word ?? '') + char
       }
-      return args.filter(arg => arg !== '')
-    })
+    }
+    endCall()
+  }
+
+  const readQuoted = (): string => {
+    let text = ''
+    while (i < script.length) {
+      const char = script.charAt(i++)
+      if (char === '"') break
+      if (char === '\\') {
+        const next = script.charAt(i++)
+        if (next !== '\n') text += next
+      } else if (char === '`' || (char === '$' && script.charAt(i) === '(')) {
+        if (char === '$') i++
+        read(char === '$' ? ')' : '`')
+        text += '$()'
+      } else {
+        text += char
+      }
+    }
+    return text
+  }
+
+  read('')
+  return calls.flatMap(words => {
+    const shell = words.findIndex(word => /^(.*\/)?(ba|z|da)?sh$/.test(word))
+    const inner = shell >= 0 && /^-\w*c$/.test(words[shell + 1] ?? '') ? words[shell + 2] : undefined
+    return inner === undefined ? [words] : [words, ...shellCalls(inner)]
+  })
 }
 
-// Whether a `gh api` call opens a pull request: a POST to `…/pulls`. `gh api`
-// posts by itself once it has a field to send.
-function opensPullRequest(args: readonly string[]): boolean {
+// The arguments of each `gh` call in a command, also behind `env A=b` and the
+// like.
+function ghCalls(command: string): string[][] {
+  if (!/\bgh\b/.test(command)) return []
+  return shellCalls(command).flatMap(words => {
+    const gh = words.findIndex(word => /^(.*\/)?gh$/.test(word))
+    return gh < 0 ? [] : [words.slice(gh + 1)]
+  })
+}
+
+// Whether a `gh` call opens a pull request: `gh pr create`, or a `gh api` POST
+// to `…/pulls`. `gh api` posts by itself once it has a field to send.
+function opensPullRequest([command, ...args]: readonly string[]): boolean {
+  if (command === 'pr') return args[0] === 'create'
+  if (command !== 'api') return false
   if (!args.some(arg => /^[^\s=?]*\/pulls$/.test(arg))) return false
   const method = /(?:^| )(?:-X|--method)[ =]?(\w+)/.exec(args.join(' '))?.[1]
   if (method !== undefined) return method.toUpperCase() === 'POST'
@@ -58,7 +134,8 @@ function opensPullRequest(args: readonly string[]): boolean {
 
 // The URLs of at most `count` opened pull requests in an API's answer. A full
 // answer carries the description too, which can name other pull requests, so
-// its own URL fields come first. More URLs than were opened means some of them
+// its own URL fields come first (`html_url` in GitHub's REST API, `url` in the
+// MCP server's answer). More URLs than were opened means some of them
 // are other pull requests, and linking one of those is worse than none.
 function answeredPullRequestUrls(output: string, count: number): string[] {
   for (const field of ['html_url', 'url']) {
@@ -73,10 +150,13 @@ function answeredPullRequestUrls(output: string, count: number): string[] {
 // other command. stdout only: `gh` reports an existing PR for the branch on
 // stderr, and that one wasn't opened here.
 export function createdPullRequestUrls(command: string, stdout: string): string[] {
-  const apiCalls = ghApiCalls(command).filter(opensPullRequest).length
-  if (apiCalls === 0) return isPrCreateCommand(command) ? extractPullRequestUrls(stdout) : []
-  const prCreates = command.match(new RegExp(PR_CREATE.source, 'g'))?.length ?? 0
-  return answeredPullRequestUrls(stdout, apiCalls + prCreates)
+  const calls = ghCalls(command)
+  const opened = calls.filter(opensPullRequest)
+  if (opened.length === 0) return []
+  // With nothing but `gh pr create`, every URL is a new pull request, also
+  // when a loop runs it more often than it is written.
+  if (calls.every(([name, action]) => name === 'pr' && action === 'create')) return extractPullRequestUrls(stdout)
+  return answeredPullRequestUrls(stdout, opened.length)
 }
 
 // The URL the GitHub MCP server's `create_pull_request` answered with, whatever

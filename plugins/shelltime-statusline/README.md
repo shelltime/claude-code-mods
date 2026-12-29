@@ -57,7 +57,7 @@ Like the native statusline, it refreshes as the conversation changes: when you s
 
 The mod looks for the URL of a pull request that a tool call just opened:
 
-- `gh pr create` in Bash: the URLs `gh` printed on stdout. Commands that chain several calls are covered too.
+- `gh pr create` in Bash: the URLs `gh` printed on stdout. Commands that chain several calls are covered too. When another `gh` call in the same command printed more pull request URLs than were opened, none is linked, since the new one can't be told apart.
 - `gh api repos/<owner>/<repo>/pulls` as a POST in Bash: the URL in what it printed, the whole answer or `--jq .html_url`.
 - `create_pull_request` of the GitHub MCP server, whatever name the server has: the URL in its answer.
 
