@@ -1,0 +1,26 @@
+{
+  "name": "shelltime-vault-guard",
+  "version": "0.1.4",
+  "description": "Notices a key pasted into a prompt and offers to save it to ShellTime Vault, so Claude sees only its name. Also stops Claude's commands that would print a secret.",
+  "author": {
+    "name": "ShellTime",
+    "url": "https://shelltime.xyz"
+  },
+  "homepage": "https://github.com/shelltime/claude-code-mods",
+  "repository": "https://github.com/shelltime/claude-code-mods",
+  "license": "MIT",
+  "userConfig": {
+    "guardPrompts": {
+      "type": "boolean",
+      "title": "Guard prompts",
+      "description": "Ask before a key in your prompt is sent to Claude",
+      "default": true
+    },
+    "guardCommands": {
+      "type": "boolean",
+      "title": "Guard commands",
+      "description": "Stop Claude's commands and file reads that would print a secret",
+      "default": true
+    }
+  }
+}
