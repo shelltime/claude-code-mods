@@ -9,7 +9,13 @@
           "type": "json",
           "path": "plugins/shelltime-statusline/.claude-plugin/plugin.json",
           "jsonpath": "$.version"
-        }
+        },
+        {
+          "type": "json",
+          "path": "plugins/shelltime-usage/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        "plugins/shelltime-usage/hooks/api.ts"
       ],
       "changelog-sections": [
         { "type": "feat", "section": "Features" },

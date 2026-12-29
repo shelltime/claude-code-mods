@@ -7,8 +7,11 @@ A mod is a Claude Code plugin made of function hooks: a small TypeScript module 
 | Mod | What it does |
 | --- | --- |
 | [`shelltime-statusline`](plugins/shelltime-statusline) | The ShellTime statusline (git, model, session and daily cost, quota, agent time, context) above the prompt, in the terminal and the desktop app. Also links PRs opened with `gh pr create` to the session on shelltime.xyz, and reports when the session ends so ShellTime summarizes it right away |
+| [`shelltime-usage`](plugins/shelltime-usage) | `/shelltime` opens a pane with your spend, what this project cost and every agent's rate limits. Also warns you when a Claude limit will run out before it resets |
 
 ## What you get
+
+### `shelltime-statusline`
 
 ![The ShellTime statusline in the Claude desktop app and in the terminal, in light and dark](docs/shelltime-statusline.png)
 
@@ -34,14 +37,29 @@ When the session ends, the mod tells ShellTime, which writes the session's AI su
 
 The [mod's README](plugins/shelltime-statusline/README.md) has every segment's colors and where each number comes from.
 
+### `shelltime-usage`
+
+![The ShellTime usage pane in the Claude desktop app and in the terminal, in light and dark](docs/shelltime-usage.png)
+
+`/shelltime` opens a pane for today, the last 7 days or the last 30:
+
+- what your coding agents cost, on every computer, by day and by model
+- what this project cost, and this session
+- the rate limits of Claude Code, Codex, Grok Build and Antigravity, with the time until each one resets
+
+A limit that will run out before it resets says when. For Claude Code's limits you also get one warning at 50% used and one at 90%, without opening the pane, and only if the limit won't last at the pace so far.
+
+The [mod's README](plugins/shelltime-usage/README.md) has the keys, the setting that turns the warnings off, and what it sends.
+
 ## Install
 
 ```sh
 claude plugin marketplace add shelltime/claude-code-mods
 claude plugin install shelltime-statusline@shelltime
+claude plugin install shelltime-usage@shelltime
 ```
 
-Or from inside Claude Code: `/plugin marketplace add shelltime/claude-code-mods`, then `/plugin install shelltime-statusline@shelltime`.
+Or from inside Claude Code: `/plugin marketplace add shelltime/claude-code-mods`, then `/plugin install shelltime-statusline@shelltime` or `/plugin install shelltime-usage@shelltime`. Each mod works without the other.
 
 The mods read the ShellTime CLI's config (`~/.shelltime/config.*`). Run `shelltime init` once to sign in.
 
@@ -50,9 +68,10 @@ The mods read the ShellTime CLI's config (`~/.shelltime/config.*`). Run `shellti
 ```sh
 claude plugin marketplace update shelltime
 claude plugin update shelltime-statusline@shelltime
+claude plugin update shelltime-usage@shelltime
 ```
 
-The first command fetches the latest release from GitHub, the second installs it. Restart Claude Code to load it. The desktop app's Code tab uses the same plugins as the terminal, so one update covers both: quit the app (⌘Q) and open it again.
+The first command fetches the latest release from GitHub, the others install it. Restart Claude Code to load it. The desktop app's Code tab uses the same plugins as the terminal, so one update covers both: quit the app (⌘Q) and open it again.
 
 ## Develop
 
@@ -90,7 +109,7 @@ pnpm typecheck
 
 Commits follow [Conventional Commits](https://www.conventionalcommits.org). On `main`, [release-please](https://github.com/googleapis/release-please) keeps a release PR open. Merging it tags `vX.Y.Z`, updates `CHANGELOG.md` and bumps the version in each mod's `plugin.json`, which is what tells installed copies to update.
 
-When you add a mod, add its `.claude-plugin/plugin.json` to `extra-files` in `release-please-config.json`.
+When you add a mod, add its `.claude-plugin/plugin.json` to `extra-files` in `release-please-config.json`, and an entry in `.claude-plugin/marketplace.json`. A mod can't import from outside its folder, so files that two mods share are copies; `tests/shared-files.spec.ts` keeps them the same.
 
 ## License
 

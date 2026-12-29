@@ -3,11 +3,13 @@ import type { On } from 'claude-code'
 
 const SESSION_END_URL = 'https://api.shelltime.xyz/api/v1/cc/session-end'
 
+type Answer = { status: number; ok: boolean; headers: Record<string, string>; text: string }
+
 type Sent = { url: string; body: string; auth: string | undefined }
 
 // The world beneath the plugin: the engine's end step, the CLI's config holding
 // `token` when one is given, and ShellTime's API answering `answer`.
-function world(on: On, token?: string, answer: () => unknown = () => ({ status: 204, ok: true, headers: {}, text: '' })) {
+function world(on: On, token?: string, answer: () => Answer = () => ({ status: 204, ok: true, headers: {}, text: '' })) {
   mock.env(on, { HOME: '/home/me' })
   on('session.end', ($, e) => ({ sessionId: e.sessionId }))
   on('fs.read', ($, e) =>
@@ -17,7 +19,7 @@ function world(on: On, token?: string, answer: () => unknown = () => ({ status: 
   )
   const requests: Sent[] = []
   on('http.fetch', ($, e) => {
-    requests.push({ url: e.url, body: e.init?.body ?? '', auth: e.init?.headers?.Authorization })
+    requests.push({ url: e.url, body: String(e.init?.body ?? ''), auth: e.init?.headers?.Authorization })
     return { value: answer() }
   })
   return { requests }
