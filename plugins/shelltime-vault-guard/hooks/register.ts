@@ -177,7 +177,7 @@ async function filesUnder($: EngineInterface, folder: string): Promise<string[]>
   const files: string[] = []
   const folders = [folder]
   for (let next = 0; next < folders.length && next < MAX_FOLDERS; ) {
-    const batch = folders.slice(next, next + FOLDERS_AT_ONCE)
+    const batch = folders.slice(next, Math.min(next + FOLDERS_AT_ONCE, MAX_FOLDERS))
     next += batch.length
     const entries = (await Promise.all(batch.map(dir => list($, dir)))).flat()
     files.push(...entries.filter(({ kind }) => kind === 'file').map(({ path }) => path))

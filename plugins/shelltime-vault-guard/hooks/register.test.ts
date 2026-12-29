@@ -19,11 +19,12 @@ type World = {
   // What a search shows.
   found?: string
   home?: string
+  isLost?: boolean
 }
 
 // The world beneath the plugin: a person who answers, ShellTime's Vault, the
 // files of /work/app, and the engine taking prompts and running tools.
-function world(on: On, { token = 'tok-123', items = [], answer, status = {}, files = {}, isNobody = false, found, home = '/home/me' }: World = {}) {
+function world(on: On, { token = 'tok-123', items = [], answer, status = {}, files = {}, isNobody = false, found, home = '/home/me', isLost = false }: World = {}) {
   mock.env(on, { HOME: home })
   const seen = {
     questions: [] as { question: string; options: string[] }[],
@@ -39,7 +40,10 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
   const missing = (path: string) => new Error(`ENOENT: ${path}`)
 
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.cwd', () => {
+    if (isLost && seen.ran.length > 0) throw new Error('no folder')
+    return { value: '/work/app' }
+  })
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.read', ($, e) => {
     const text = all[e.path]
@@ -310,6 +314,14 @@ test('withholds what Grep found in a secret file, and nothing else', async ($, o
     expect(answer.deny).toContain('config/.env')
     expect(JSON.stringify(answer)).not.toContain(BODY)
   }
+})
+
+test('a check that fails after the search lets its result through, run once', async ($, on) => {
+  const seen = world(on, { isLost: true, found: `config/.env:2:OPENAI_API_KEY=${OPENAI}` })
+  await start($)
+  const answer = await $.tool.call({ tool: 'Bash', command: 'git grep KEY' })
+  expect(answer).toMatchObject({ result: { stdout: expect.stringContaining('config/.env') } })
+  expect(seen.ran).toEqual(['Bash'])
 })
 
 test('leaves what Grep found elsewhere', async ($, on) => {

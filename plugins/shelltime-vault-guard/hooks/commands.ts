@@ -88,7 +88,8 @@ function patternOf(words: Word[]): string {
 }
 
 // A glob as the shell, grep and rg read it: * and ? stop at a /, ** doesn't.
-function globPattern(glob: string): RegExp {
+// Only the shell and rg know {a,b}.
+function globPattern(glob: string, hasBraces = true): RegExp {
   let open = 0
   const source = glob.replace(/\\[\s\S]|\*\*\/|\*\*|\[!?[^\]]+\]|[\s\S]/g, part => {
     if (part.startsWith('\\') && part.length > 1) return part.replace(/^\\(\w)$/, '$1')
@@ -97,7 +98,7 @@ function globPattern(glob: string): RegExp {
     if (part === '*') return '[^/]*'
     if (part === '?') return '[^/]'
     if (part.length > 1) return part.replace(/\\/g, '\\\\').replace(/^\[!/, '[^')
-    if (part === '{') return open++, '(?:'
+    if (part === '{' && hasBraces) return open++, '(?:'
     if (part === '}' && open > 0) return open--, ')'
     if (part === ',' && open > 0) return '|'
     return part.replace(/[.+^${}()|[\]\\]/, '\\$&')
@@ -110,7 +111,7 @@ function globPattern(glob: string): RegExp {
   }
 }
 
-export const matchesGlob = (name: string, glob: string) => globPattern(glob).test(name)
+export const matchesGlob = (name: string, glob: string, hasBraces = true) => globPattern(glob, hasBraces).test(name)
 
 const FILTER = /^(--(?:include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir)|-g)(?:=(.*))?$/s
 
@@ -122,15 +123,18 @@ export function searchesFile({ words }: Command, path: string, below = path): bo
   const folders = below.split('/')
   const name = folders.pop() ?? ''
   const parents = path.split('/').map((_, i, parts) => parts.slice(0, i).join('/'))
+  const isRg = nameOf(words[0]) === 'rg'
   let isRead: boolean | undefined
   let isFirstIn: boolean | undefined
   let hasIn = false
   for (const [i, text] of all.entries()) {
-    const [, flag = '', value = all[i + 1] ?? ''] = FILTER.exec(text) ?? /^(-g)(.+)$/s.exec(text) ?? []
+    if (text === '--') break
+    const [, flag = '', value = all[i + 1] ?? ''] = FILTER.exec(text) ?? (isRg ? /^(-g)(.+)$/s.exec(text) : null) ?? []
     if (flag === '') continue
+    const hasBraces = isRg || words[i]?.hasBraces === true
     if (flag === '--exclude-dir') {
       const glob = value.replace(/\/+$/, '')
-      if (folders.some(folder => matchesGlob(folder, glob))) return false
+      if (folders.some(folder => matchesGlob(folder, glob, hasBraces))) return false
       continue
     }
     const isOut = /^--(exclude|ignore)/.test(flag) || (!flag.startsWith('--include') && value.startsWith('!'))
@@ -138,7 +142,7 @@ export function searchesFile({ words }: Command, path: string, below = path): bo
     const isFolderGlob = value.endsWith('/')
     const isWholePath = glob.includes('/') && !/^--(in|ex)clude$/.test(flag)
     const names = [...(isFolderGlob ? [] : [isWholePath ? path : name]), ...(isOut && !/clude$/.test(flag) ? (isWholePath ? parents : folders) : [])]
-    const pattern = globPattern(isWholePath ? glob.replace(/^\//, '') : glob)
+    const pattern = globPattern(isWholePath ? glob.replace(/^\//, '') : glob, hasBraces)
     if (names.some(one => pattern.test(one))) isRead = !isOut
     isFirstIn ??= !isOut
     hasIn ||= !isOut

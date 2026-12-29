@@ -151,6 +151,9 @@ test('a search reads the files its flags leave in', () => {
     "rg -uu -g '!dev/.env' KEY",
     "rg -uu -g '!.env' -g .env KEY",
     "grep -rn --exclude='\\*env' KEY .",
+    "grep -rn --exclude='{.env,.npmrc}' KEY .",
+    'grep -rn -- -gcc .',
+    'grep -rn -- --include=a.ts .',
   ]) {
     expect(reads(command), command).toBe(true)
   }
@@ -160,6 +163,8 @@ test('a search reads the files its flags leave in', () => {
     'grep -rn --exclude=.env KEY .',
     "grep -rn --exclude='.*' KEY .",
     "grep -rn --exclude='\\.env' KEY .",
+    'grep -rn --exclude={.env,.npmrc} KEY .',
+    'grep -rn --exclude-dir={dist,config} KEY .',
     'grep -rn --exclude-dir=config KEY .',
     "grep -rn --exclude-dir 'd*' KEY .",
     "rg -uu -g '!.env' KEY",
