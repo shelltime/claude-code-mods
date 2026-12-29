@@ -320,15 +320,26 @@ export function leaksFile(path: string, contents: string, stages: Command[]): bo
 }
 
 // The file whose secrets a search's result shows, as the result names it. Its
-// lines are `path:12:text`, with - in place of : around a match.
+// lines are `path:12:text`, with - in place of : around a match and, after
+// grep -Z, a NUL behind the path (which Claude Code makes a space); or the text
+// under its path (rg --heading).
 export function secretInResult(content: string): string | undefined {
   const shown = new Map<string, string[]>()
+  let heading: string | undefined
   // Without the colors of --color=always.
   for (const row of content.replace(/\x1b\[[\d;]*[mK]/g, '').split('\n')) {
-    const end = row.includes(':') ? row.indexOf(':') : row.length
-    const path = [...row.slice(0, end + 1).matchAll(/[:-]/g)].map(({ index }) => row.slice(0, index)).find(isSecretFile)
+    if (isSecretFile(row)) {
+      heading = row
+      continue
+    }
+    // A blank row or a `path:12:` ends what is under one.
+    if (/^$|^[^\s:=]*[a-z/][^\s:=]*:\d+[:-]/i.test(row)) heading = undefined
+    const end = row.search(/[:\0]/)
+    const start = end < 0 ? row : row.slice(0, end + 1)
+    const path = heading ?? [...start.matchAll(/[:\0-]| (?=\d)/g)].map(({ index }) => row.slice(0, index)).find(isSecretFile)
     if (path === undefined) continue
-    shown.set(path, [...(shown.get(path) ?? []), row.slice(path.length + 1).replace(/^\d+[:-]/, '')])
+    const text = heading === undefined ? row.slice(path.length + 1) : row
+    shown.set(path, [...(shown.get(path) ?? []), text.replace(/^\d+[:-]/, '')])
   }
   return [...shown].find(([path, rows]) => holdsSecrets(path, rows.join('\n')))?.[0]
 }

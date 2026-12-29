@@ -314,8 +314,9 @@ export const register: Register = (on, options) => {
       const deny = await checkCommand($, e.command)
       if (deny !== undefined) return { deny }
       const answer = await next(e)
-      if (!isSearch(e.command) || answer.deny !== undefined || answer.isError === true) return answer
-      const shown = await checkResult($, answer.result.stdout ?? '', 'Bash')
+      if (!isSearch(e.command) || answer.deny !== undefined) return answer
+      // A search that ends in an error has shown what it found before.
+      const shown = await checkResult($, answer.text ?? (answer.isError ? '' : answer.result.stdout ?? ''), 'Bash')
       return shown === undefined ? answer : { deny: shown }
     })
     on('tool.call', { tool: 'Read' }, async ($, e, next) => {
@@ -328,8 +329,8 @@ export const register: Register = (on, options) => {
       if (deny !== undefined) return { deny }
       // Which files a search through a folder shows is known once it has run.
       const answer = await next(e)
-      const content = answer.deny === undefined && answer.isError !== true ? answer.result.content : undefined
-      const shown = content === undefined ? undefined : await checkResult($, content, 'Grep')
+      if (answer.deny !== undefined) return answer
+      const shown = await checkResult($, answer.text ?? (answer.isError ? '' : answer.result.content ?? ''), 'Grep')
       return shown === undefined ? answer : { deny: shown }
     })
   }
