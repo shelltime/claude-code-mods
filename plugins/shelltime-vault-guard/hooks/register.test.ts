@@ -256,7 +256,7 @@ test('stops a search that reaches a secret in a folder below', async ($, on) => 
   const seen = world(on, { files: { '/work/app/config/dev/.env': ENV, '/work/app/node_modules/x/.env': ENV } })
   await start($)
   for (const command of ['grep -rn OPENAI .', 'grep -rn OPENAI', 'grep -rn OPENAI config', 'grep -rn OPENAI conf*', 'rg -uu OPENAI']) {
-    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('Leave it out of the search with `--exclude=.env`, or `-g \'!.env\'` for rg. See the names alone with `cut -d= -f1 config/dev/.env`')
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('Leave it out of the search with `--exclude=.env`, `-g \'!.env\'` for rg, `--ignore .env` for ag. See the names alone with `cut -d= -f1 config/dev/.env`')
   }
   for (const command of ['grep -rn PORT .', 'grep -rn --include=*.ts OPENAI .', 'grep -rln OPENAI .', 'grep -rn OPENAI node_modules/y', 'rg OPENAI', 'grep -rn --exclude-dir=dev OPENAI .', "rg -uu -g '!config/dev/.env' OPENAI", "rg -uu -g '!config/dev/.env' OPENAI config"]) {
     expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toBeUndefined()

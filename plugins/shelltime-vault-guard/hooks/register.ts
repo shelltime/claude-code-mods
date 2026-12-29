@@ -225,7 +225,7 @@ const fileDenial = (name: string, howToSkip = '') =>
 // How to search the rest: by the file's own name, which every glob takes.
 function searchDenial(name: string, tool: 'Bash' | 'Grep'): string {
   const file = name.slice(name.lastIndexOf('/') + 1)
-  return fileDenial(name, `Leave it out of the search with ${tool === 'Grep' ? `the glob \`!${file}\`` : `\`--exclude=${quoted(file)}\`, or \`-g ${quoted(`!${file}`)}\` for rg`}. `)
+  return fileDenial(name, `Leave it out of the search with ${tool === 'Grep' ? `the glob \`!${file}\`` : `\`--exclude=${quoted(file)}\`, \`-g ${quoted(`!${file}`)}\` for rg, \`--ignore ${quoted(file)}\` for ag`}. `)
 }
 
 // What a search shows is known for certain once it has run.
