@@ -25,6 +25,12 @@
       "source": "./plugins/shelltime-vault-guard",
       "description": "Notices a key pasted into a prompt and offers to save it to ShellTime Vault, so Claude sees only its name. Also stops Claude's commands that would print a secret.",
       "category": "security"
+    },
+    {
+      "name": "shelltime-last-session",
+      "source": "./plugins/shelltime-last-session",
+      "description": "A new session shows where you left off: the last session in the same repository, from any computer or coding agent, with its summary, cost and pull requests.",
+      "category": "productivity"
     }
   ]
 }

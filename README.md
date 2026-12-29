@@ -9,6 +9,7 @@ A mod is a Claude Code plugin made of function hooks: a small TypeScript module 
 | [`shelltime-statusline`](plugins/shelltime-statusline) | The ShellTime statusline (git, model, session and daily cost, quota, agent time, context) above the prompt, in the terminal and the desktop app. Also links PRs opened with `gh pr create` to the session on shelltime.xyz, and reports when the session ends so ShellTime summarizes it right away |
 | [`shelltime-usage`](plugins/shelltime-usage) | `/shelltime` opens a pane with your spend, what this project cost and every agent's rate limits. Also warns you when a Claude limit will run out before it resets |
 | [`shelltime-vault-guard`](plugins/shelltime-vault-guard) | Asks before a key in your prompt is sent, and offers to save it to ShellTime Vault so Claude sees only its name. Also stops commands that would print a secret |
+| [`shelltime-last-session`](plugins/shelltime-last-session) | A new session opens on where you left off: the last session in the same repository, from any computer or agent, with its summary, cost and pull requests |
 
 ## What you get
 
@@ -62,6 +63,14 @@ It also keeps Claude from printing secrets: `cat .env`, `gh auth token`, `shellt
 
 The [mod's README](plugins/shelltime-vault-guard/README.md) has what it recognizes, what it can't catch, and what it sends.
 
+### `shelltime-last-session`
+
+![The last session of the repository above the prompt, in the Claude desktop app and in the terminal, in light and dark](docs/shelltime-last-session.png)
+
+Start a session and the last one in the same repository is above the prompt: when and where it ran, with which agent, what it cost, what it did and the pull requests it opened. It can be from another computer, the cloud, or Codex, Grok Build or Antigravity. It goes away with your first prompt.
+
+The [mod's README](plugins/shelltime-last-session/README.md) has when it stays out of the way, and what it sends.
+
 ## Install
 
 ```sh
@@ -69,6 +78,7 @@ claude plugin marketplace add shelltime/claude-code-mods
 claude plugin install shelltime-statusline@shelltime
 claude plugin install shelltime-usage@shelltime
 claude plugin install shelltime-vault-guard@shelltime
+claude plugin install shelltime-last-session@shelltime
 ```
 
 Or from inside Claude Code: `/plugin marketplace add shelltime/claude-code-mods`, then `/plugin install <mod>@shelltime` with a name from above. Each mod works without the others.
@@ -82,6 +92,7 @@ claude plugin marketplace update shelltime
 claude plugin update shelltime-statusline@shelltime
 claude plugin update shelltime-usage@shelltime
 claude plugin update shelltime-vault-guard@shelltime
+claude plugin update shelltime-last-session@shelltime
 ```
 
 The first command fetches the latest release from GitHub, the others install it. Restart Claude Code to load it. The desktop app's Code tab uses the same plugins as the terminal, so one update covers both: quit the app (⌘Q) and open it again.
