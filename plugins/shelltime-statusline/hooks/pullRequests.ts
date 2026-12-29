@@ -128,12 +128,14 @@ function argsOf(program: RegExp, words: readonly string[]): string[] | undefined
   return at >= 0 && program.test(words[at] ?? '') ? words.slice(at + 1) : undefined
 }
 
-// The arguments of each `gh` call in a command.
+// The arguments of each `gh` call in a command, without the repository flag,
+// which can stand before the command's name: `gh -R o/r pr create`.
 function ghCalls(command: string): string[][] {
   if (!/\bgh\b/.test(command)) return []
   return shellCalls(command).flatMap(words => {
     const args = argsOf(GH, words)
-    return args === undefined ? [] : [args]
+    if (args === undefined) return []
+    return [args.filter((arg, at) => !/^(-R|--repo\b)/.test(arg) && !/^(-R|--repo)$/.test(args[at - 1] ?? ''))]
   })
 }
 

@@ -66,6 +66,8 @@ test('reads a command the way the shell does', () => {
     `cd ../web && gh  pr   create --fill 2>&1 | tail -1`,
     `gh api -f title="talk about gh api here" repos/x/y/pulls -f head=feat`,
     `env GH_TOKEN=x timeout 60 /opt/homebrew/bin/gh pr create --fill`,
+    `gh -R shelltime/cli pr create --fill && gh pr --repo=shelltime/cli view 1`,
+    `gh pr --repo shelltime/cli create --fill`,
     `bash -lc 'gh pr create --fill'`,
     `bash -l -o pipefail -c 'gh pr create --fill'`,
     `if ! GH_TOKEN=x gh pr create --fill; then exit 1; fi`,
