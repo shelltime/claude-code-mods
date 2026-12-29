@@ -6,6 +6,7 @@ const PLUGIN = 'shelltime-statusline'
 const SURFACES = ['terminal', 'desktop'] as const
 const PROPS = {
   hasSurvey: false,
+  isCollapsed: false,
   isWorking: false,
   maxRows: 10,
   bodyColumns: 160,
@@ -62,7 +63,7 @@ function world(on: On, token?: string, rateLimits = RATE_LIMITS) {
 
   const requests: { url: string; body: string; auth: string | undefined }[] = []
   on('http.fetch', ($, e) => {
-    const body = e.init?.body ?? ''
+    const body = String(e.init?.body ?? '')
     requests.push({ url: e.url, body, auth: e.init?.headers?.Authorization })
     if (e.url.endsWith('/api/v1/cc/session-project')) return { value: { status: 204, ok: true, headers: {}, text: '' } }
     if (body.includes('fetchCurrentUserProfile')) return json({ fetchUser: { login: 'annatarhe' } })
