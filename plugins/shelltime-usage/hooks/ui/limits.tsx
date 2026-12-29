@@ -41,7 +41,7 @@ function WindowRow({ ui, window, columns, now, isTerminal }: WindowProps) {
   const state = standing(window, now)
   const color = toneColor(state, isTerminal)
   const out = runsOutAt(window, now)
-  const bar = Math.max(6, columns - NAME_COLUMNS - PERCENT_COLUMNS - RESET_COLUMNS - GAPS)
+  const bar = Math.max(1, columns - NAME_COLUMNS - PERCENT_COLUMNS - RESET_COLUMNS - GAPS)
   const figure = state === 'fine' ? {} : { color }
   return (
     <Box flexDirection="column">
@@ -98,14 +98,21 @@ export function Limits({ ui, limits, columns, now, isTerminal }: LimitsProps) {
         {limits.map(limit => {
           const groups = groupsOf(liveWindows(limit, now))
           return (
-            <Box flexDirection="column">
+            <Box key={limit.agent} flexDirection="column">
               <Text bold>{agentName(limit.agent)}</Text>
               {groups.length === 0 ? <Text dimColor>Reset since it was last used</Text> : null}
               {groups.map(group => (
-                <Box flexDirection="column">
+                <Box key={group.name ?? 'windows'} flexDirection="column">
                   {groups.length > 1 && group.name !== undefined ? <Text dimColor>{group.name}</Text> : null}
                   {group.windows.map(window => (
-                    <WindowRow ui={ui} window={window} columns={columns} now={now} isTerminal={isTerminal} />
+                    <WindowRow
+                      key={window.key}
+                      ui={ui}
+                      window={window}
+                      columns={columns}
+                      now={now}
+                      isTerminal={isTerminal}
+                    />
                   ))}
                 </Box>
               ))}

@@ -119,7 +119,7 @@ export function UsagePane({ ui, surface, columns, view, now, onRange, onRefresh 
       {usage === undefined || usage.models.length === 0 ? null : (
         <Box flexDirection="column">
           {usage.models.slice(0, MODELS).map(({ model, costUsd }) => (
-            <Row ui={ui} label={modelName(model)} value={money(costUsd)} isDim={isStale} />
+            <Row key={model} ui={ui} label={modelName(model)} value={money(costUsd)} isDim={isStale} />
           ))}
           {usage.models.length > MODELS ? (
             <Row

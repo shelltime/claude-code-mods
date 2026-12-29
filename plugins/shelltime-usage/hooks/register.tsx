@@ -198,14 +198,19 @@ async function warn($: EngineInterface, limits: Parameters<typeof claudeWindows>
   const now = await $.clock.now()
   const windows = claudeWindows(limits)
   if (warningsDue(windows, {}, now).length === 0) return
-  const held = await $.store.get('warned', { isVersioned: true })
-  const warned = (held.value ?? {}) as Warned
-  const due = warningsDue(windows, warned, now)
-  if (due.length === 0) return
-  const next = { ...warned, ...Object.fromEntries(due.map(warning => [warning.key, warning.warned])) }
-  const { isSet } = await $.store.set('warned', next, { ifVersion: held.version })
-  if (!isSet) return
-  for (const { text } of due) $.ui.toast(text, { timeoutMs: WARNING_MS })
+  // Another session may write in between, about this limit or another one: look
+  // again, and warn about what is still due.
+  for (let tries = 0; tries < 3; tries++) {
+    const held = await $.store.get('warned', { isVersioned: true })
+    const warned = (held.value ?? {}) as Warned
+    const due = warningsDue(windows, warned, now)
+    if (due.length === 0) return
+    const next = { ...warned, ...Object.fromEntries(due.map(warning => [warning.key, warning.warned])) }
+    const { isSet } = await $.store.set('warned', next, { ifVersion: held.version })
+    if (!isSet) continue
+    for (const { text } of due) $.ui.toast(text, { timeoutMs: WARNING_MS })
+    return
+  }
 }
 
 export const register: Register = (on, options) => {
