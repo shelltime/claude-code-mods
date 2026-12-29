@@ -55,7 +55,7 @@ function shellCalls(script: string): string[][] {
         i = end < 0 ? script.length : end
       } else if (char === '<' && next === '<') {
         endWord()
-        const start = /^<(<|-?[ \t]*(['"]?)([\w.-]+)\2)/.exec(script.slice(i, i + 100))
+        const start = /^<(<|-?[ \t]*\\?(['"]?)([\w.-]+)\2)/.exec(script.slice(i, i + 100))
         if (start?.[3] !== undefined) hereDocs.push(start[3])
         i += start?.[0].length ?? 1
       } else if (char === '\n') {
@@ -105,19 +105,34 @@ function shellCalls(script: string): string[][] {
 
   read('')
   return calls.flatMap(words => {
-    const shell = words.findIndex(word => /^(.*\/)?(ba|z|da)?sh$/.test(word))
-    const inner = shell >= 0 && /^-\w*c$/.test(words[shell + 1] ?? '') ? words[shell + 2] : undefined
+    const args = argsOf(SHELL, words)
+    const flag = args?.findIndex(arg => /^-\w*c$/.test(arg)) ?? -1
+    const inner = flag < 0 ? undefined : args?.[flag + 1]
     return inner === undefined ? [words] : [words, ...shellCalls(inner)]
   })
 }
 
-// The arguments of each `gh` call in a command, also behind `env A=b` and the
-// like.
+const GH = /^(.*\/)?gh$/
+const SHELL = /^(.*\/)?(ba|z|da)?sh$/
+// What can stand before a command's name: `A=b gh`, `if gh`, `{ gh`.
+const PREFIX = /^(\w+=.*|if|then|elif|else|while|until|do|!|\{)$/s
+// Commands that run the command in their arguments: `env A=b gh`.
+const WRAPPER = /^(.*\/)?(env|command|exec|nohup|time|timeout|sudo|nice|xargs|caffeinate)$/
+
+// The arguments of a call that runs `program`, undefined for any other call:
+// `echo gh pr create` runs `echo`.
+function argsOf(program: RegExp, words: readonly string[]): string[] | undefined {
+  const start = words.findIndex(word => !PREFIX.test(word))
+  const at = WRAPPER.test(words[start] ?? '') ? words.findIndex(word => program.test(word)) : start
+  return at >= 0 && program.test(words[at] ?? '') ? words.slice(at + 1) : undefined
+}
+
+// The arguments of each `gh` call in a command.
 function ghCalls(command: string): string[][] {
   if (!/\bgh\b/.test(command)) return []
   return shellCalls(command).flatMap(words => {
-    const gh = words.findIndex(word => /^(.*\/)?gh$/.test(word))
-    return gh < 0 ? [] : [words.slice(gh + 1)]
+    const args = argsOf(GH, words)
+    return args === undefined ? [] : [args]
   })
 }
 
@@ -127,8 +142,12 @@ function opensPullRequest([command, ...args]: readonly string[]): boolean {
   if (command === 'pr') return args[0] === 'create'
   if (command !== 'api') return false
   if (!args.some(arg => /^[^\s=?]*\/pulls$/.test(arg))) return false
-  const method = /(?:^| )(?:-X|--method)[ =]?(\w+)/.exec(args.join(' '))?.[1]
-  if (method !== undefined) return method.toUpperCase() === 'POST'
+  // `-X POST`, `-XPOST`, `--method=POST`, never the text of a field.
+  const flag = args.findIndex(arg => /^(-X|--method(=|$))/.test(arg))
+  if (flag >= 0) {
+    const method = args[flag]?.replace(/^(-X|--method)=?/, '') || args[flag + 1]
+    return method?.toUpperCase() === 'POST'
+  }
   return args.some(arg => /^(-[fF]|--(raw-)?field\b|--input\b)/.test(arg))
 }
 

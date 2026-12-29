@@ -67,6 +67,8 @@ test('reads a command the way the shell does', () => {
     `gh api -f title="talk about gh api here" repos/x/y/pulls -f head=feat`,
     `env GH_TOKEN=x timeout 60 /opt/homebrew/bin/gh pr create --fill`,
     `bash -lc 'gh pr create --fill'`,
+    `bash -l -o pipefail -c 'gh pr create --fill'`,
+    `if ! GH_TOKEN=x gh pr create --fill; then exit 1; fi`,
     `url="$(gh pr create --title "it's \\"new\\"" --fill)"; echo "$url"`,
     `echo \`gh pr create --fill\``,
     `git commit -m "$(cat <<'EOF'\nfix: don't "guess\nEOF\n)" # it's done\ngh pr create --fill`,
@@ -82,7 +84,9 @@ test('reads a command the way the shell does', () => {
     `gh pr comment 1 --body "opened with gh pr create"`,
     `gh pr view 1 # not gh pr create`,
     `cat <<'EOF'\ngh pr create --fill\nEOF\ngh pr view 1`,
+    `cat <<\\EOF\ngh pr create --fill\nEOF\ngh pr view 1`,
     `git log --grep 'gh pr create'`,
+    `printf '%s\\n' gh pr create --fill`,
   ]) {
     expect({ command, urls: createdPullRequestUrls(command, `${PR_1}\n`) }).toEqual({ command, urls: [] })
   }
@@ -94,6 +98,7 @@ test('spots a pull request opened with gh api', () => {
     `R=repos/shelltime/cli; git push && U=$(gh api $R/pulls -f head=x -F body=@pr.md -q .html_url); echo "$U"`,
     `gh api --method POST /repos/shelltime/cli/pulls \\\n  --input body.json`,
     `gh api -XPOST "repos/{owner}/{repo}/pulls" --raw-field=head=x`,
+    `gh api repos/shelltime/cli/pulls -f title="Fix --method DELETE" -f head=x`,
   ]) {
     expect(createdPullRequestUrls(command, `${PR_1}\n`)).toEqual([PR_1])
   }
@@ -102,6 +107,7 @@ test('spots a pull request opened with gh api', () => {
     `gh api repos/shelltime/cli/pulls --jq '.[0].html_url'`,
     `gh api "repos/shelltime/cli/pulls?state=all" --jq '.[0].html_url'`,
     `gh api -X GET repos/shelltime/cli/pulls -f state=all`,
+    `gh api --method=GET repos/shelltime/cli/pulls -f state=all`,
     `gh api -X PATCH repos/shelltime/cli/pulls/318 -f title=x`,
     `gh api repos/shelltime/cli/pulls/318/comments -f body=x`,
     `gh api repos/shelltime/cli/pulls; echo -f`,
