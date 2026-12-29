@@ -25,6 +25,8 @@ const THEME_KEYS: Record<Theme, Record<string, string>> = {
     merged: 'rgb(135,0,255)',
     inactive: 'rgb(102,102,102)',
     subtle: 'rgb(175,175,175)',
+    suggestion: 'rgb(87,105,247)',
+    promptBorder: 'rgb(214,212,204)',
     text: 'rgb(0,0,0)',
   },
   dark: {
@@ -36,6 +38,8 @@ const THEME_KEYS: Record<Theme, Record<string, string>> = {
     merged: 'rgb(175,135,255)',
     inactive: 'rgb(153,153,153)',
     subtle: 'rgb(80,80,80)',
+    suggestion: 'rgb(177,185,249)',
+    promptBorder: 'rgb(74,73,69)',
     text: 'rgb(255,255,255)',
   },
 }
@@ -197,6 +201,49 @@ function Link({ element }: { element: RenderElement }) {
   )
 }
 
+// The terminal writes a button as `[ Label ]`, a plain one as its key and
+// label; the desktop draws both as the app's own.
+function Button({ element }: { element: RenderElement }) {
+  const paint = usePaint()
+  const p = element.props as {
+    key?: string
+    label?: string
+    hotkey?: string
+    plain?: boolean
+    dimColor?: boolean
+    variant?: string
+    onPress?: () => void
+  }
+  const isPrimary = p.variant === 'primary'
+  const accent = THEME_KEYS[paint.theme].suggestion
+  const style: CSSProperties = { all: 'unset', cursor: 'pointer', whiteSpace: 'pre', flexShrink: 0 }
+  if (paint.surface === 'terminal') {
+    const hotkey = p.plain === true && p.hotkey !== undefined
+    Object.assign(style, { color: isPrimary ? accent : undefined, fontWeight: p.plain === true ? undefined : 600 })
+    return (
+      <button type="button" data-type="Button" data-key={p.key} style={style} onClick={p.onPress}>
+        {hotkey ? <span style={{ color: accent }}>{p.hotkey}</span> : null}
+        <span style={{ opacity: p.dimColor === true ? 0.7 : undefined }}>
+          {p.plain === true ? `${hotkey ? ': ' : ''}${p.label}` : `[ ${p.label} ]`}
+        </span>
+      </button>
+    )
+  }
+  Object.assign(style, {
+    padding: p.plain === true ? '3px 4px' : '3px 10px',
+    borderRadius: 8,
+    fontWeight: 500,
+    color: isPrimary ? paint.chrome.background : p.dimColor === true ? paint.chrome.dim : undefined,
+    background: isPrimary ? paint.chrome.color : undefined,
+    boxShadow: p.plain === true || isPrimary ? undefined : `inset 0 0 0 1px ${THEME_KEYS[paint.theme].promptBorder}`,
+  })
+  return (
+    <button type="button" data-type="Button" data-key={p.key} style={style} onClick={p.onPress}>
+      {p.label}
+    </button>
+  )
+}
+
 function Svg({ element }: { element: RenderElement }) {
   const { source, alt, width, height } = element.props as { source: string; alt: string; width?: number; height?: number }
   return (
@@ -217,7 +264,13 @@ function Unknown({ element }: { element: RenderElement }) {
   return <span style={{ outline: '1px dashed #d1454f', padding: '0 2px', color: '#d1454f' }}>{`<${element.type}>`}</span>
 }
 
-const ELEMENTS: Record<string, (props: { element: RenderElement }) => ReactNode> = { Box, Text, Link, Svg }
+const ELEMENTS: Record<string, (props: { element: RenderElement }) => ReactNode> = {
+  Box,
+  Text,
+  Link,
+  Button,
+  Svg,
+}
 
 function Node({ node }: { node: RenderNode }) {
   if (typeof node === 'string') return <>{node}</>

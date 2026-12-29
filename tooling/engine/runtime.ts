@@ -56,10 +56,15 @@ export function Fragment({ children }: Props): RenderElement {
   return element('Box')({ flexDirection: 'column', children })
 }
 
-const TERMINAL = { Box: element('Box'), Text: element('Text'), Link: element('Link') }
+const TERMINAL = {
+  Box: element('Box'),
+  Text: element('Text'),
+  Link: element('Link'),
+  Button: element('Button'),
+}
 const DESKTOP = { ...TERMINAL, Svg: element('Svg') }
 
-// The part of `$.ui.resolve(e)` a statusline draws with, per surface.
+// The part of `$.ui.resolve(e)` the mods draw with, per surface.
 export function elementsFor(surface: 'terminal'): typeof TERMINAL
 export function elementsFor(surface: 'desktop'): typeof DESKTOP
 export function elementsFor(surface: SurfaceName): typeof TERMINAL | typeof DESKTOP
