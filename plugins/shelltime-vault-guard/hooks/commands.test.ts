@@ -23,6 +23,9 @@ test('stops what prints a secret', () => {
     'env -u HOME cat .env',
     "env -S 'cat .env'",
     'env -S"cat -n" .env',
+    "env -iS 'cat .env'",
+    'env -iu HOME cat .env',
+    'sudo -nu deploy cat .env',
     'env --split-string="NODE_ENV=test cat" .env',
     'cat .env | sort | head',
     'cat .env | tee /tmp/copy',
@@ -147,6 +150,7 @@ test('a search reads the files its flags leave in', () => {
     'rg -uu -g "config/**" KEY',
     "rg -uu -g '!dev/.env' KEY",
     "rg -uu -g '!.env' -g .env KEY",
+    "grep -rn --exclude='\\*env' KEY .",
   ]) {
     expect(reads(command), command).toBe(true)
   }
@@ -155,6 +159,7 @@ test('a search reads the files its flags leave in', () => {
     'grep -rn --include "*.ts" KEY .',
     'grep -rn --exclude=.env KEY .',
     "grep -rn --exclude='.*' KEY .",
+    "grep -rn --exclude='\\.env' KEY .",
     'grep -rn --exclude-dir=config KEY .',
     "grep -rn --exclude-dir 'd*' KEY .",
     "rg -uu -g '!.env' KEY",
@@ -185,5 +190,6 @@ test('finds the secret file a search result shows', () => {
   expect(secretInResult('config/.env\n1:PORT=3000\n\nsrc/a.ts\n2:DB_PASSWORD=q8Zt3nWv')).toBeUndefined()
   expect(secretInResult('config/.env\nDB_PASSWORD=q8Zt3nWv')).toBe('config/.env')
   expect(secretInResult('config/.env\nsrc/a.ts:2:DB_PASSWORD=q8Zt3nWv')).toBeUndefined()
+  expect(secretInResult('file: config/.env\nDB_PASSWORD=q8Zt3nWv')).toBeUndefined()
   expect(secretInResult('')).toBeUndefined()
 })

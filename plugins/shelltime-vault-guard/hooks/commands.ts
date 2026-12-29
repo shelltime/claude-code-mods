@@ -90,7 +90,8 @@ function patternOf(words: Word[]): string {
 // A glob as the shell, grep and rg read it: * and ? stop at a /, ** doesn't.
 function globPattern(glob: string): RegExp {
   let open = 0
-  const source = glob.replace(/\*\*\/|\*\*|\[!?[^\]]+\]|[\s\S]/g, part => {
+  const source = glob.replace(/\\[\s\S]|\*\*\/|\*\*|\[!?[^\]]+\]|[\s\S]/g, part => {
+    if (part.startsWith('\\') && part.length > 1) return part.replace(/^\\(\w)$/, '$1')
     if (part === '**/') return '(?:.*/)?'
     if (part === '**') return '.*'
     if (part === '*') return '[^/]*'
@@ -194,7 +195,7 @@ function survives(stages: Command[], text: string): string | undefined {
 // Programs that run the command after them, and their flags whose value is the
 // next word: the -u of `sudo -u deploy cat .env`.
 const WRAPPERS: Record<string, RegExp> = {
-  sudo: /^(-[CDghpRrTtUu]|--(user|group|host|prompt|chdir|chroot|role|type|other-user|close-from|command-timeout))$/,
+  sudo: /^(-[AbEeHiKklnPSsVvBN]*[CDghpRrTtUu]|--(user|group|host|prompt|chdir|chroot|role|type|other-user|close-from|command-timeout))$/,
   doas: /^-[Cu]$/,
   command: /^$/,
   exec: /^-a$/,
@@ -203,7 +204,7 @@ const WRAPPERS: Record<string, RegExp> = {
   nice: /^(-n|--adjustment)$/,
   stdbuf: /^(-[ioe]|--(input|output|error))$/,
   xargs: /^(-[adEILnPs]|--(arg-file|delimiter|max-args|max-procs|max-chars))$/,
-  env: /^(-[uC]|--(unset|chdir))$/,
+  env: /^(-[i0v]*[uC]|--(unset|chdir))$/,
   timeout: /^(-[ks]|--(kill-after|signal))$/,
 }
 
@@ -219,7 +220,7 @@ function unwrap(words: Word[]): Word[] {
     for (; next < rest.length; next++) {
       const { text } = rest[next] ?? { text: '' }
       // env -S 'cat .env' holds the command in one word.
-      const split = name === 'env' ? /^(?:-S|--split-string(?:=|$))(.*)$/s.exec(text) : null
+      const split = name === 'env' ? /^(?:-[i0v]*S|--split-string(?:=|$))(.*)$/s.exec(text) : null
       if (split !== null) {
         const inner = split[1] || rest[++next]?.text || ''
         return unwrap([...(parseShell(inner).flat()[0]?.words ?? []), ...rest.slice(next + 1)])
@@ -328,7 +329,7 @@ export function secretInResult(content: string): string | undefined {
   let heading: string | undefined
   // Without the colors of --color=always.
   for (const row of content.replace(/\x1b\[[\d;]*[mK]/g, '').split('\n')) {
-    if (isSecretFile(row)) {
+    if (isSecretFile(row) && !/[:=]/.test(row)) {
       heading = row
       continue
     }
