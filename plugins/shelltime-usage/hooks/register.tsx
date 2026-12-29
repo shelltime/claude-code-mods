@@ -28,11 +28,14 @@ const view = atom({ plugin: 'shelltime-usage', key: 'view' } as const, EMPTY_VIE
 
 // An open pane follows the conversation, asking ShellTime at most this often.
 const REFRESH_MS = 60_000
+// How long the project's last numbers stand in while it can't be loaded.
+const PROJECT_KEPT_MS = 5 * 60_000
 const WARNING_MS = 15_000
 
 // The module's own bookkeeping; a reload starts it over, the view stays.
 let loads = 0
 let lastLoadAt = Number.NEGATIVE_INFINITY
+let projectLoaded = { place: '', at: Number.NEGATIVE_INFINITY }
 let refreshTimer: Timer | undefined
 const loggedErrors = new Set<string>()
 
@@ -110,9 +113,8 @@ async function loadLocal($: EngineInterface) {
   }))
 }
 
-async function loadProject($: EngineInterface, config: ShellTimeConfig, overview: Overview, now: number) {
+async function loadProject($: EngineInterface, config: ShellTimeConfig, overview: Overview, cwd: string, now: number) {
   const { range } = overview.usage
-  const cwd = await $.session.cwd()
   const edge = findProject(overview.projects, await currentRepository($, cwd), cwd)
   if (edge === undefined) return null
   const res = await send($, projectRequest(config, edge.id, range, now, timezone()))
@@ -160,10 +162,19 @@ async function load($: EngineInterface, range: RangeKey) {
     })
 
     let project: UsageView['project']
+    const cwd = await $.session.cwd()
+    const place = `${overview.login} ${cwd}`
     try {
-      project = await loadProject($, config, overview, now)
+      project = await loadProject($, config, overview, cwd, now)
+      if (isLatest()) projectLoaded = { place, at: now }
     } catch (err) {
       logOnce($, 'project', err)
+      // Its last numbers stay for a while, unless they are another range's,
+      // folder's or account's.
+      const { project: shown } = await read($, view)
+      const isRecent = projectLoaded.place === place && now - projectLoaded.at < PROJECT_KEPT_MS
+      const isKept = isRecent && (shown === null || shown?.range === range)
+      project = isKept ? shown : undefined
     }
     if (isLatest()) await patch($, { isLoading: false, project })
   } catch (err) {

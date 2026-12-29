@@ -33,7 +33,7 @@ Claude can't run these, and is told what to do instead:
 
 - commands that print a stored secret: `shelltime vault get NAME --full`, `gh auth token`, `op read`, `aws secretsmanager get-secret-value` and the like
 - `env`, `printenv` and `echo $SOME_TOKEN`
-- reading a file such as `.env`, `.npmrc` or a private key, when it really holds a secret. That goes for `cat` and for Claude's own Read and Grep. An `.env.example` with empty values opens as usual.
+- reading a file such as `.env`, `.npmrc` or a private key, when it really holds a secret. That goes for `cat`, for a search through the folder it is in, and for Claude's own Read and Grep. An `.env.example` with empty values opens as usual.
 
 Commands that only use a secret run as before: `source .env && npm start`, `gh auth token | docker login --password-stdin`, `cut -d= -f1 .env`.
 
@@ -43,7 +43,7 @@ Commands that only use a secret run as before: `source .env && npm start`, `gh a
 
 ## What it doesn't catch
 
-It is a safety net, not a guarantee. It can't see a key whose shape it doesn't know, a key in a picture or an attached file, the contents of a file you mention with `@`, or what your own `!` commands print. A script that prints a secret gets past it too. With `claude -p` there is nobody to ask, so a prompt goes through as it is; the command guard still works.
+It is a safety net, not a guarantee. It can't see a key whose shape it doesn't know, a key in a picture or an attached file, the contents of a file you mention with `@`, or what your own `!` commands print. A script that prints a secret gets past it too. A search through folders is checked before it runs, leaving out `.git`, `node_modules` and all past the first 1,000 folders; those are caught in what it shows, unless the file's name isn't in it (`grep -h`) or the search runs in the background. With `claude -p` there is nobody to ask, so a prompt goes through as it is; the command guard still works.
 
 ## Install
 

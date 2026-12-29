@@ -2,7 +2,7 @@
 // follows a command's output to its end, so `gh auth token | docker login
 // --password-stdin` and `cut -d= -f1 .env` pass. It guards against accidents: a
 // program made to get around it will.
-import { holdsSecrets, isSecretName } from './secrets'
+import { holdsSecrets, isSecretFile, isSecretName } from './secrets'
 import { parseShell } from './shell'
 import type { Command, Pipeline, Script, Word } from './shell'
 
@@ -47,7 +47,7 @@ const READERS = /^(cat|bat|batcat|head|tail|less|more|nl|tac|rev|strings|xxd|od|
 const HAS_SCRIPT = /^(jq|yq|sed|awk|gawk|tr|grep|egrep|fgrep|rg|ag)$/
 // Flags whose value is the next word.
 const VALUE_FLAGS: Record<string, RegExp> = {
-  grep: /^(-[efABCmgt]|--(regexp|file|include|exclude|exclude-dir|glob|type|max-count|context))$/,
+  grep: /^(-[efABCmgt]|--(regexp|file|include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir|type|max-count|context))$/,
   head: /^(-[nc]|--(lines|bytes))$/,
   cut: /^-[dfcb]$/,
   sort: /^-[kt]$/,
@@ -61,9 +61,14 @@ const nameOf = (word: Word | undefined) => (word?.text ?? '').replace(/^.*\//, '
 const texts = (words: Word[]) => words.map(word => word.text)
 const line = (words: Word[]) => [nameOf(words[0]), ...texts(words.slice(1))].join(' ')
 
-function flagsOf(words: Word[]): string[] {
-  return texts(words.slice(1)).filter(text => text.startsWith('-'))
+// The words up to a --, after which none is a flag.
+function optionsOf(words: Word[]): string[] {
+  const all = texts(words.slice(1))
+  const end = all.indexOf('--')
+  return end < 0 ? all : all.slice(0, end)
 }
+
+const flagsOf = (words: Word[]) => optionsOf(words).filter(text => text.startsWith('-'))
 
 const hasFlag = (words: Word[], short: string, long: RegExp) =>
   flagsOf(words).some(flag => (/^-[^-]/.test(flag) && flag.includes(short)) || long.test(flag))
@@ -75,16 +80,106 @@ function argumentsOf(words: Word[]): string[] {
   const takesValue = VALUE_FLAGS[SAME_FLAGS[name] ?? name]
   for (let i = 0; i < all.length; i++) {
     const arg = all[i] ?? ''
+    if (arg === '--') return [...args, ...all.slice(i + 1)]
     if (takesValue?.test(arg)) i++
-    else if (arg !== '--' && !/^-./.test(arg)) args.push(arg)
+    else if (!/^-./.test(arg)) args.push(arg)
   }
   return args
 }
 
-function patternOf(words: Word[]): string {
-  const all = texts(words.slice(1))
-  const flag = all.findIndex(arg => arg === '-e' || arg === '--regexp')
-  return (flag < 0 ? argumentsOf(words)[0] : all[flag + 1]) ?? ''
+// What a grep looks for; undefined when a file says so.
+function patternOf(words: Word[]): string | undefined {
+  const all = optionsOf(words)
+  const given: string[] = []
+  for (let i = 0; i < all.length; i++) {
+    const [, flag, value] = /^(-[EFGHLPRTUabchilnoqrsvwxyz0-9]*[ef]|--(?:regexp|file)(?:=|$))(.*)$/s.exec(all[i] ?? '') ?? []
+    if (flag === undefined) continue
+    if (/^--file|^-[^-]*f$/.test(flag)) return
+    given.push(value || (all[++i] ?? ''))
+  }
+  return given.length > 0 ? given.join('|') : (argumentsOf(words)[0] ?? '')
+}
+
+// A glob as the shell, grep and rg read it: * and ? stop at a /, ** doesn't.
+// Only the shell and rg know {a,b}.
+function globPattern(glob: string, hasBraces = true): RegExp {
+  let open = 0
+  const source = glob.replace(/\\[\s\S]|\*\*\/|\*\*|\[!?[^\]]+\]|[\s\S]/g, part => {
+    if (part.startsWith('\\') && part.length > 1) return part.replace(/^\\(\w)$/, '$1')
+    if (part === '**/') return '(?:.*/)?'
+    if (part === '**') return '.*'
+    if (part === '*') return '[^/]*'
+    if (part === '?') return '[^/]'
+    if (part.length > 1) return part.replace(/\\/g, '\\\\').replace(/^\[!/, '[^')
+    if (part === '{' && hasBraces) return open++, '(?:'
+    if (part === '}' && open > 0) return open--, ')'
+    if (part === ',' && open > 0) return '|'
+    return part.replace(/[.+^${}()|[\]\\]/, '\\$&')
+  })
+  try {
+    return new RegExp(`^${source}${')'.repeat(open)}$`)
+  } catch {
+    // [z-a]: matches nothing
+    return /$^/
+  }
+}
+
+export const matchesGlob = (name: string, glob: string, hasBraces = true) => globPattern(glob, hasBraces).test(name)
+
+const FILTER = /^(--(?:include|exclude|exclude-dir|glob|iglob|ignore|ignore-dir)|-g)(?:=(.*))?$/s
+
+// Whether rg or ag reads hidden files, which they leave out by themselves: told
+// to, or because one of rg's -g may name them. rg takes -u twice for it.
+function readsHidden(words: Word[]): boolean {
+  const flags = optionsOf(words)
+  // -nu holds two flags, -tuu one and its value.
+  const short = flags.filter(flag => /^-[abcFHhiIlLnNopPqsSuUvwxz0.]+$/.test(flag)).join('')
+  const unrestricted = short.split('u').length - 1 + flags.filter(flag => flag === '--unrestricted').length
+  if (flags.includes('--hidden')) return true
+  if (nameOf(words[0]) === 'ag') return unrestricted > 0
+  if (short.includes('.') || unrestricted > 1) return true
+  return flags.some((flag, i) => {
+    const [, value = flags[i + 1] ?? ''] = /^(?:-g=?|--i?glob(?:=|$))(.+)?$/s.exec(flag) ?? [flag, '!']
+    return !value.startsWith('!')
+  })
+}
+
+// Whether a search reads a file, by its --include, --exclude, --exclude-dir and
+// rg's -g, the last that matches deciding. path is the file from the current
+// folder, which rg's globs with a / start at; below, from the searched one.
+export function searchesFile({ words }: Command, path: string, below = path): boolean {
+  const all = texts(words)
+  const folders = below.split('/')
+  const name = folders.pop() ?? ''
+  const parents = path.split('/').map((_, i, parts) => parts.slice(0, i).join('/'))
+  const isRg = nameOf(words[0]) === 'rg'
+  let isRead: boolean | undefined
+  let isFirstIn: boolean | undefined
+  let hasIn = false
+  for (const [i, text] of all.entries()) {
+    if (text === '--') break
+    const [, flag = '', value = all[i + 1] ?? ''] = FILTER.exec(text) ?? (isRg ? /^(-g)(.+)$/s.exec(text) : null) ?? []
+    if (flag === '') continue
+    const hasBraces = isRg || words[i]?.hasBraces === true
+    if (flag === '--exclude-dir') {
+      const glob = value.replace(/\/+$/, '')
+      if (folders.some(folder => matchesGlob(folder, glob, hasBraces))) return false
+      continue
+    }
+    const isOut = /^--(exclude|ignore)/.test(flag) || (!flag.startsWith('--include') && value.startsWith('!'))
+    const given = value.replace(/^!/, '').replace(/\/$/, '')
+    const glob = flag === '--iglob' ? given.toLowerCase() : given
+    const isFolderGlob = value.endsWith('/')
+    const isWholePath = glob.includes('/') && !/^--(in|ex)clude$/.test(flag)
+    const names = [...(isFolderGlob ? [] : [isWholePath ? path : name]), ...(isOut && !/clude$/.test(flag) ? (isWholePath ? parents : folders) : [])]
+    const pattern = globPattern(isWholePath ? glob.replace(/^\//, '') : glob, hasBraces)
+    const isMatch = (one: string) => pattern.test(flag === '--iglob' ? one.toLowerCase() : one)
+    if (names.some(isMatch)) isRead = !isOut
+    isFirstIn ??= !isOut
+    hasIn ||= !isOut
+  }
+  // What none of them names: grep goes by its first, rg by whether any lets in.
+  return isRead ?? !(/grep$/.test(nameOf(words[0])) ? isFirstIn === true : hasIn)
 }
 
 // What a filter lets through of a text; undefined when it prints none of it.
@@ -95,6 +190,7 @@ function passed(words: Word[], text: string): string | undefined {
     let pattern: RegExp
     try {
       const raw = patternOf(words)
+      if (raw === undefined) return text
       // A plain grep writes its operators with a backslash.
       const source = name === 'grep' && !hasFlag(words, 'E', /^--extended/) && !hasFlag(words, 'P', /^--perl/) ? raw.replace(/\\([|+?(){}])/g, '$1') : raw
       pattern = new RegExp(source, hasFlag(words, 'i', /^--ignore-case/) ? 'gi' : 'g')
@@ -132,18 +228,46 @@ function survives(stages: Command[], text: string): string | undefined {
   return left
 }
 
+// Programs that run the command after them, and their flags whose value is the
+// next word: the -u of `sudo -u deploy cat .env`.
+const WRAPPERS: Record<string, RegExp> = {
+  sudo: /^(-[AbEeHiKklnPSsVvBN]*[CDghpRrTtUu]|--(user|group|host|prompt|chdir|chroot|role|type|other-user|close-from|command-timeout))$/,
+  doas: /^-[Cu]$/,
+  command: /^$/,
+  exec: /^-a$/,
+  builtin: /^$/,
+  nohup: /^$/,
+  nice: /^(-n|--adjustment)$/,
+  stdbuf: /^(-[ioe]|--(input|output|error))$/,
+  xargs: /^(-[adEILnPs]|--(arg-file|delimiter|max-args|max-procs|max-chars))$/,
+  env: /^(-[i0v]*[uC]|--(unset|chdir))$/,
+  timeout: /^(-[ks]|--(kill-after|signal))$/,
+}
+
 // The command under sudo, env NAME=value, timeout 5 and the like.
 function unwrap(words: Word[]): Word[] {
   let rest = words
   for (;;) {
     while (/^[A-Za-z_]\w*\+?=/.test(rest[0]?.text ?? '')) rest = rest.slice(1)
     const name = nameOf(rest[0])
-    if (/^(sudo|command|exec|builtin|nohup|nice|doas|stdbuf|xargs)$/.test(name) || (name === 'env' && rest.length > 1)) {
-      const next = rest.findIndex((word, i) => i > 0 && !word.text.startsWith('-') && !/^\w+=/.test(word.text))
-      if (next < 0) return name === 'env' ? rest.slice(0, 1) : rest.slice(1)
-      rest = rest.slice(next)
-    } else if (name === 'timeout') rest = rest.slice(2)
-    else return rest
+    const takesValue = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined
+    if (takesValue === undefined || (name === 'env' && rest.length === 1)) return rest
+    let next = 1
+    for (; next < rest.length; next++) {
+      const { text } = rest[next] ?? { text: '' }
+      // env -S 'cat .env' holds the command in one word.
+      const split = name === 'env' ? /^(?:-[i0v]*S|--split-string(?:=|$))(.*)$/s.exec(text) : null
+      if (split !== null) {
+        const inner = split[1] || rest[++next]?.text || ''
+        return unwrap([...(parseShell(inner).flat()[0]?.words ?? []), ...rest.slice(next + 1)])
+      }
+      if (takesValue.test(text)) next++
+      else if (!text.startsWith('-') && !/^\w+=/.test(text)) break
+    }
+    // The first word after timeout's flags is how long.
+    if (name === 'timeout') next++
+    if (next >= rest.length) return name === 'env' ? rest.slice(0, 1) : []
+    rest = rest.slice(next)
   }
 }
 
@@ -187,10 +311,9 @@ function sources(command: Command, stages: Command[], known: ReadonlySet<string>
   // These write the files they name.
   if (name === 'tee' || (name === 'sed' && hasFlag(words, 'i', /^--in-place/))) return []
   const isRecursive = GREP.test(name) && (name === 'rg' || name === 'ag' || hasFlag(words, 'r', /^--(dereference-)?recursive/) || hasFlag(words, 'R', /^--dereference/))
-  const hasOwnPattern = / (-e|--regexp|--expression)( |$)/.test(said)
+  const hasOwnPattern = name !== 'jq' && flagsOf(words).some(flag => /^(-[ef]|--(regexp|expression|file)(=|$))/.test(flag))
   const files = argumentsOf(words).slice(HAS_SCRIPT.test(name) && !hasOwnPattern ? 1 : 0)
-  // rg and ag leave hidden files out unless told otherwise.
-  const isFolderRead = isRecursive && (name.length > 2 || /(--hidden|--no-ignore|-u)/.test(said))
+  const isFolderRead = isRecursive && (name.length > 2 || readsHidden(words))
   if (isFolderRead && files.length === 0) files.push('.')
   return [...files, ...command.inputs].map(path => ({
     kind: 'file',
@@ -218,6 +341,9 @@ function followPipeline(pipeline: Pipeline, after: Command[], known: ReadonlySet
   })
 }
 
+// Whether a command may show lines of files it finds itself, git grep's too.
+export const isSearch = (source: string) => /\b([ef]?grep|rg|ag)\b/.test(source)
+
 export function findLeaks(source: string): Leak[] {
   return follow(parseShell(source), [], new Set())
 }
@@ -227,4 +353,29 @@ export function leaksFile(path: string, contents: string, stages: Command[]): bo
   if (!holdsSecrets(path, contents)) return false
   const left = survives(stages, contents)
   return left !== undefined && holdsSecrets(path, left)
+}
+
+// The file whose secrets a search's result shows, as the result names it. Its
+// lines are `path:12:text`, with - in place of : around a match and, after
+// grep -Z, a NUL behind the path (which Claude Code makes a space); or the text
+// under its path (rg --heading).
+export function secretInResult(content: string): string | undefined {
+  const shown = new Map<string, string[]>()
+  let heading: string | undefined
+  // Without the colors of --color=always.
+  for (const row of content.replace(/\x1b\[[\d;]*[mK]/g, '').split('\n')) {
+    if (isSecretFile(row) && !/[:=]/.test(row)) {
+      heading = row
+      continue
+    }
+    // A blank row or a `path:12:` ends what is under one.
+    if (/^$|^[^\s:=]*[a-z/][^\s:=]*:\d+[:-]/i.test(row)) heading = undefined
+    const end = row.search(/[:\0]/)
+    const start = end < 0 ? row : row.slice(0, end + 1)
+    const path = heading ?? [...start.matchAll(/[:\0-]| (?=\d)/g)].map(({ index }) => row.slice(0, index)).find(isSecretFile)
+    if (path === undefined) continue
+    const text = heading === undefined ? row.slice(path.length + 1) : row
+    shown.set(path, [...(shown.get(path) ?? []), text.replace(/^\d+[:-]/, '')])
+  }
+  return [...shown].find(([path, rows]) => holdsSecrets(path, rows.join('\n')))?.[0]
 }

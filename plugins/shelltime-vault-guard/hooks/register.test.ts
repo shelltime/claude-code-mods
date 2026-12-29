@@ -16,12 +16,16 @@ type World = {
   status?: { list?: number; save?: number }
   files?: Record<string, string>
   isNobody?: boolean
+  // What a search shows.
+  found?: string
+  home?: string
+  isLost?: boolean
 }
 
 // The world beneath the plugin: a person who answers, ShellTime's Vault, the
 // files of /work/app, and the engine taking prompts and running tools.
-function world(on: On, { token = 'tok-123', items = [], answer, status = {}, files = {}, isNobody = false }: World = {}) {
-  mock.env(on, { HOME: '/home/me' })
+function world(on: On, { token = 'tok-123', items = [], answer, status = {}, files = {}, isNobody = false, found, home = '/home/me', isLost = false }: World = {}) {
+  mock.env(on, { HOME: home })
   const seen = {
     questions: [] as { question: string; options: string[] }[],
     requests: [] as { method: string; url: string; auth?: string; body?: unknown }[],
@@ -36,7 +40,10 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
   const missing = (path: string) => new Error(`ENOENT: ${path}`)
 
   on('session.start', ($, e) => ({ cwd: e.cwd }))
-  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.cwd', () => {
+    if (isLost && seen.ran.length > 0) throw new Error('no folder')
+    return { value: '/work/app' }
+  })
   on('command.register', ($, e) => ({ value: { command: e.name } }))
   on('fs.read', ($, e) => {
     const text = all[e.path]
@@ -48,12 +55,17 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
     if (text === undefined) throw missing(e.path)
     return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } }
   })
-  on('fs.list', ($, e) => ({
-    value: Object.entries(all).flatMap(([path, text]) => {
-      const name = path.slice(`${e.path}/`.length)
-      return path.startsWith(`${e.path}/`) && !name.includes('/') ? [{ name, kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false }] : []
-    }),
-  }))
+  on('fs.list', ($, e) => {
+    const dir = e.path === '/' ? '' : e.path
+    const under = Object.entries(all).filter(([path]) => path.startsWith(`${dir}/`))
+    const names = new Set(under.map(([path]) => path.slice(dir.length + 1).replace(/\/.*/, '')))
+    return {
+      value: [...names].map(name => {
+        const text = all[`${dir}/${name}`]
+        return { name, kind: text === undefined ? ('dir' as const) : ('file' as const), size: text?.length ?? 0, mtimeMs: 0, isLink: false }
+      }),
+    }
+  })
   on('http.fetch', ($, e) => {
     const { method = 'GET', headers = {}, body } = e.init ?? {}
     seen.requests.push({ method, url: e.url, auth: headers.Authorization, ...(body === undefined ? {} : { body: JSON.parse(String(body)) as unknown }) })
@@ -73,7 +85,7 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
   on('tool.call', ($, e) => {
     if (e.tool !== 'AskUserQuestion') {
       seen.ran.push(e.tool)
-      return { result: {} }
+      return { result: found === undefined ? {} : e.tool === 'Bash' ? { stdout: found, stderr: '' } : { numFiles: 1, filenames: [], content: found } }
     }
     const [asked] = e.questions
     if (isNobody) return { deny: 'no tool named "AskUserQuestion" in this session' }
@@ -242,6 +254,81 @@ test('runs everything else', async ($, on) => {
     expect((await $.tool.call(call)).deny, JSON.stringify(call)).toBeUndefined()
   }
   expect(seen.ran).toHaveLength(7)
+})
+
+test('stops a search that reaches a secret in a folder below', async ($, on) => {
+  const seen = world(on, { files: { '/work/app/config/dev/.env': ENV, '/work/app/node_modules/x/.env': ENV } })
+  await start($)
+  for (const command of ['grep -rn OPENAI .', 'grep -rn OPENAI', 'grep -rn OPENAI config', 'grep -rn OPENAI conf*', 'rg -uu OPENAI']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('Leave it out of the search with `--exclude=.env`, `-g \'!.env\'` for rg, `--ignore .env` for ag. See the names alone with `cut -d= -f1 config/dev/.env`')
+  }
+  for (const command of ['grep -rn PORT .', 'grep -rn --include=*.ts OPENAI .', 'grep -rln OPENAI .', 'grep -rn OPENAI node_modules/y', 'rg OPENAI', 'grep -rn --exclude-dir=dev OPENAI .', "rg -uu -g '!config/dev/.env' OPENAI", "rg -uu -g '!config/dev/.env' OPENAI config"]) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toBeUndefined()
+  }
+  expect(seen.ran).toHaveLength(8)
+})
+
+test('searches from the top of the disk and the home folder too', async ($, on) => {
+  world(on, { files: { '/srv/app/.env': ENV, '/home/me/notes/.env': ENV } })
+  await start($)
+  for (const command of ['grep -rn OPENAI /', 'grep -rn OPENAI /s*']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('/srv/app/.env')
+  }
+  for (const command of ['grep -rn OPENAI $HOME', 'grep -rn OPENAI "${HOME}"', 'grep -rn OPENAI ~', 'cat ~/notes/.env']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('/home/me/notes/.env')
+  }
+})
+
+test('says how to leave a file with a space in its path out, and one named outright', async ($, on) => {
+  world(on, { files: { '/work/app/my docs/.env': ENV, '/work/app/conf/prod.env': ENV } })
+  await start($)
+  expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI .' })).deny).toContain("`cut -d= -f1 'my docs/.env'`")
+  expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI "my docs/.env"' })).deny).not.toContain('--exclude')
+  const byGlob = await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI conf/*.env' })
+  expect(byGlob.deny).toContain('conf/prod.env')
+  expect(byGlob.deny).not.toContain('--exclude')
+})
+
+test('takes ~ for a name when there is no home folder', async ($, on) => {
+  world(on, { home: '', files: { '/srv/app/.env': ENV } })
+  await start($)
+  expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI ~' })).deny).toBeUndefined()
+})
+
+test('withholds what a search shows of a file it had not looked at', async ($, on) => {
+  const vendor = Object.fromEntries(Array.from({ length: 1100 }, (_, i) => [`/work/app/a/${i}/x.ts`, '']))
+  const seen = world(on, { found: `./a/b/c/d/.env:2:OPENAI_API_KEY=${OPENAI}`, files: { ...vendor, '/work/app/a/b/c/d/.env': ENV } })
+  await start($)
+  const answer = await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI .' })
+  expect(answer.deny).toContain('secrets in a/b/c/d/.env')
+  expect(JSON.stringify(answer)).not.toContain(BODY)
+  expect((await $.tool.call({ tool: 'Bash', command: 'npm test' })).deny).toBeUndefined()
+  expect(seen.ran).toHaveLength(2)
+})
+
+test('withholds what Grep found in a secret file, and nothing else', async ($, on) => {
+  world(on, { found: `src/a.ts:3:env.OPENAI_API_KEY\nconfig/.env:2:OPENAI_API_KEY=${OPENAI}` })
+  await start($)
+  for (const path of [{}, { path: '/work/app' }]) {
+    const answer = await $.tool.call({ tool: 'Grep', pattern: 'KEY', output_mode: 'content', ...path })
+    expect(answer.deny).toContain('config/.env')
+    expect(JSON.stringify(answer)).not.toContain(BODY)
+  }
+})
+
+test('withholds a secret with no folder to name it from, the search run once', async ($, on) => {
+  const seen = world(on, { isLost: true, found: `config/.env:2:OPENAI_API_KEY=${OPENAI}` })
+  await start($)
+  const answer = await $.tool.call({ tool: 'Bash', command: 'git grep KEY' })
+  expect(answer.deny).toContain('config/.env')
+  expect(JSON.stringify(answer)).not.toContain(BODY)
+  expect(seen.ran).toEqual(['Bash'])
+})
+
+test('leaves what Grep found elsewhere', async ($, on) => {
+  world(on, { found: 'src/a.ts:3:env.OPENAI_API_KEY\nconfig/.env.example:2:OPENAI_API_KEY=' })
+  await start($)
+  expect((await $.tool.call({ tool: 'Grep', pattern: 'KEY', output_mode: 'content' })).deny).toBeUndefined()
 })
 
 test('/vault-guard off lets it all through, on stops it again', async ($, on) => {

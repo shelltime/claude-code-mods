@@ -93,11 +93,11 @@ type Sent = {
   variables: { id?: string; filter: { since: string; until: string; timezone?: string } }
 }
 
-type World = { token?: string; answer?: (sent: Sent) => Answer | Promise<Answer>; remote?: string }
+type World = { token?: string; answer?: (sent: Sent) => Answer | Promise<Answer>; remote?: string; cwd?: () => string }
 
 // The world beneath the plugin: a session in a checkout of acme/app and
 // ShellTime's API answering `answer`.
-function world(on: On, { token = 'tok-123', answer, remote = 'git@github.com:Acme/app.git' }: World = {}) {
+function world(on: On, { token = 'tok-123', answer, remote = 'git@github.com:Acme/app.git', cwd = () => '/work/app' }: World = {}) {
   mock.env(on, { HOME: '/home/me' })
   const clock = mock.clock(on, { now: NOW })
 
@@ -111,7 +111,7 @@ function world(on: On, { token = 'tok-123', answer, remote = 'git@github.com:Acm
       cost: { usd: 1.234 },
     },
   }))
-  on('session.cwd', () => ({ value: '/work/app' }))
+  on('session.cwd', () => ({ value: cwd() }))
   on('process.run', ($, e) => ({
     value: {
       exitCode: remote === '' ? 128 : 0,
@@ -268,6 +268,56 @@ test('another range keeps the old numbers until its own arrive, and drops a late
   expect(await pane.find({ type: 'Text', text: '$900.00' })).toBeUndefined()
   // One day has no chart.
   expect(await pane.find({ type: 'Text', text: /^Since / })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a project that fails to load keeps its numbers for a while, in the same range', async ($, on) => {
+  let isDown = false
+  const { clock } = world(on, {
+    answer: sent => {
+      if (sent.variables.id === undefined) return overview()
+      return isDown ? { status: 502, ok: false, headers: {}, text: '' } : project()
+    },
+  })
+  await openPane($, clock)
+  const pane = await mountPane($, 'terminal')
+  isDown = true
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeDefined()
+
+  await clock.advance(5 * 60_000)
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeUndefined()
+
+  isDown = false
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeDefined()
+  isDown = true
+  await pane.press({ key: 'range-30d' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a project that fails to load after the folder changed shows none of the last one', async ($, on) => {
+  let folder = '/work/app'
+  const { clock } = world(on, {
+    cwd: () => folder,
+    answer: sent => {
+      if (sent.variables.id === undefined) return overview()
+      return folder === '/work/app' ? project() : { status: 502, ok: false, headers: {}, text: '' }
+    },
+  })
+  await openPane($, clock)
+  const pane = await mountPane($, 'terminal')
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeDefined()
+  folder = '/work/other'
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeUndefined()
   await pane.unmount()
 })
 

@@ -8,6 +8,8 @@ export type Word = {
   variables: string[]
   // What runs inside it.
   scripts: Script[]
+  // It has a { outside quotes, so the shell reads {a,b} as both.
+  hasBraces?: boolean
 }
 
 export type Command = {
@@ -137,7 +139,10 @@ class Reader {
       } else if (char === '"') {
         this.at++
         this.quoted(word)
-      } else this.expansion(word) || this.take(word)
+      } else if (!this.expansion(word)) {
+        if (char === '{') word.hasBraces = true
+        this.take(word)
+      }
     }
     // Always goes on, whatever stands here.
     return word
