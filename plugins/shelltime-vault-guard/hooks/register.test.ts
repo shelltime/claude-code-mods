@@ -263,11 +263,14 @@ test('stops a search that reaches a secret in a folder below', async ($, on) => 
   expect(seen.ran).toHaveLength(5)
 })
 
-test('searches from the top of the disk too', async ($, on) => {
-  world(on, { files: { '/srv/app/.env': ENV } })
+test('searches from the top of the disk and the home folder too', async ($, on) => {
+  world(on, { files: { '/srv/app/.env': ENV, '/home/me/notes/.env': ENV } })
   await start($)
   for (const command of ['grep -rn OPENAI /', 'grep -rn OPENAI /s*']) {
     expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('/srv/app/.env')
+  }
+  for (const command of ['grep -rn OPENAI $HOME', 'grep -rn OPENAI "${HOME}"', 'grep -rn OPENAI ~', 'cat ~/notes/.env']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('/home/me/notes/.env')
   }
 })
 

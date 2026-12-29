@@ -155,7 +155,7 @@ async function readSmall($: EngineInterface, path: string): Promise<string> {
 
 const absolute = (path: string, cwd: string, home: string) => {
   if (path === '~' || path.startsWith('~/')) return home + path.slice(1)
-  const given = path.replace(/^\$(HOME|\{HOME\})(?=\/)/, home)
+  const given = path.replace(/^\$(HOME|\{HOME\})(?=\/|$)/, home)
   return given.startsWith('/') ? given : `${cwd}/${given.replace(/^(\.\/)+/, '')}`
 }
 
