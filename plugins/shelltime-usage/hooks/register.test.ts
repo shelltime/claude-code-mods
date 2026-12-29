@@ -271,7 +271,7 @@ test('another range keeps the old numbers until its own arrive, and drops a late
   await pane.unmount()
 })
 
-test('a project that fails to load keeps its numbers, in the same range', async ($, on) => {
+test('a project that fails to load keeps its numbers for a while, in the same range', async ($, on) => {
   let isDown = false
   const { clock } = world(on, {
     answer: sent => {
@@ -286,6 +286,16 @@ test('a project that fails to load keeps its numbers, in the same range', async 
   await clock.settle()
   expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeDefined()
 
+  await clock.advance(5 * 60_000)
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeUndefined()
+
+  isDown = false
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeDefined()
+  isDown = true
   await pane.press({ key: 'range-30d' })
   await clock.settle()
   expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeUndefined()

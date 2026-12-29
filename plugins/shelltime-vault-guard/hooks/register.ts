@@ -187,8 +187,8 @@ async function filesUnder($: EngineInterface, folder: string): Promise<string[]>
 }
 
 // The files that hold secrets among those a path names: itself, those a * takes
-// in and, for a search through folders, all that is in them.
-async function filesOf($: EngineInterface, { path: given, isFolder, stages }: FileLeak, cwd: string, home: string): Promise<string[]> {
+// in and, for a search through folders, all that is in them (isFound).
+async function filesOf($: EngineInterface, { path: given, isFolder, stages }: FileLeak, cwd: string, home: string): Promise<{ file: string; isFound: boolean }[]> {
   const path = absolute(given, cwd, home).replace(/(\/\.?)+$/, '') || '/'
   const slash = path.lastIndexOf('/')
   const glob = path.slice(slash + 1)
@@ -202,14 +202,14 @@ async function filesOf($: EngineInterface, { path: given, isFolder, stages }: Fi
   const foundIn = async (folder: string) =>
     (await filesUnder($, folder)).filter(file => search === undefined || searchesFile(search, relative(file, cwd), relative(file, folder)))
   const found = isFolder ? (await Promise.all(named.map(foundIn))).flat() : []
-  return [...named, ...found].filter(isSecretFile)
+  return [...named.map(file => ({ file, isFound: false })), ...found.map(file => ({ file, isFound: true }))].filter(({ file }) => isSecretFile(file))
 }
 
 async function shows($: EngineInterface, leak: FileLeak): Promise<{ name: string; isFound: boolean } | undefined> {
   const [cwd, home] = await Promise.all([$.session.cwd(), $.env.get('HOME')])
-  for (const file of await filesOf($, leak, cwd, home ?? '')) {
+  for (const { file, isFound } of await filesOf($, leak, cwd, home ?? '')) {
     try {
-      if (leaksFile(file, await readSmall($, file), leak.stages)) return { name: relative(file, cwd), isFound: leak.isFolder && file !== absolute(leak.path, cwd, home ?? '') }
+      if (leaksFile(file, await readSmall($, file), leak.stages)) return { name: relative(file, cwd), isFound }
     } catch {
       // not there, so the command shows nothing of it either
     }

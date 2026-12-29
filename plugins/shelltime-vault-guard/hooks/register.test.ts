@@ -276,10 +276,13 @@ test('searches from the top of the disk and the home folder too', async ($, on) 
 })
 
 test('says how to leave a file with a space in its path out, and one named outright', async ($, on) => {
-  world(on, { files: { '/work/app/my docs/.env': ENV } })
+  world(on, { files: { '/work/app/my docs/.env': ENV, '/work/app/conf/prod.env': ENV } })
   await start($)
   expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI .' })).deny).toContain("`cut -d= -f1 'my docs/.env'`")
   expect((await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI "my docs/.env"' })).deny).not.toContain('--exclude')
+  const byGlob = await $.tool.call({ tool: 'Bash', command: 'grep -rn OPENAI conf/*.env' })
+  expect(byGlob.deny).toContain('conf/prod.env')
+  expect(byGlob.deny).not.toContain('--exclude')
 })
 
 test('takes ~ for a name when there is no home folder', async ($, on) => {
