@@ -163,6 +163,15 @@ const absolute = (path: string, cwd: string, home: string) => {
 // A path as a command run in cwd would name it.
 const relative = (path: string, cwd: string) => (path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path)
 
+// How a denial names a file. It must not fail once a secret was found.
+async function nameOf($: EngineInterface, path: string): Promise<string> {
+  try {
+    return relative(path, await $.session.cwd())
+  } catch {
+    return path
+  }
+}
+
 const list = async ($: EngineInterface, dir: string) => {
   try {
     return (await $.fs.list(dir)).map(({ name, kind }) => ({ path: `${dir === '/' ? '' : dir}/${name}`, name, kind }))
@@ -231,7 +240,7 @@ function searchDenial(name: string, tool: 'Bash' | 'Grep'): string {
 // What a search shows is known for certain once it has run.
 async function checkResult($: EngineInterface, content: string, tool: 'Bash' | 'Grep'): Promise<string | undefined> {
   const name = secretInResult(content)
-  return name === undefined ? undefined : searchDenial(relative(name.replace(/^\.\//, ''), await $.session.cwd()), tool)
+  return name === undefined ? undefined : searchDenial(await nameOf($, name.replace(/^\.\//, '')), tool)
 }
 
 async function checkCommand($: EngineInterface, command: string): Promise<string | undefined> {
@@ -246,7 +255,7 @@ async function checkCommand($: EngineInterface, command: string): Promise<string
 async function checkFile($: EngineInterface, path: string): Promise<string | undefined> {
   if (!isSecretFile(path)) return
   try {
-    return holdsSecrets(path, await readSmall($, path)) ? fileDenial(relative(path, await $.session.cwd())) : undefined
+    return holdsSecrets(path, await readSmall($, path)) ? fileDenial(await nameOf($, path)) : undefined
   } catch {
     // The tool says itself that it isn't there.
     return

@@ -316,11 +316,12 @@ test('withholds what Grep found in a secret file, and nothing else', async ($, o
   }
 })
 
-test('a check that fails after the search lets its result through, run once', async ($, on) => {
+test('withholds a secret with no folder to name it from, the search run once', async ($, on) => {
   const seen = world(on, { isLost: true, found: `config/.env:2:OPENAI_API_KEY=${OPENAI}` })
   await start($)
   const answer = await $.tool.call({ tool: 'Bash', command: 'git grep KEY' })
-  expect(answer).toMatchObject({ result: { stdout: expect.stringContaining('config/.env') } })
+  expect(answer.deny).toContain('config/.env')
+  expect(JSON.stringify(answer)).not.toContain(BODY)
   expect(seen.ran).toEqual(['Bash'])
 })
 
