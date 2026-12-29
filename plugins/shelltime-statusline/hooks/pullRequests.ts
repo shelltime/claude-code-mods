@@ -16,7 +16,7 @@ export function extractPullRequestUrls(stdout: string): string[] {
 // commands, so a title that names `gh pr create` isn't one.
 function shellCalls(script: string): string[][] {
   const calls: string[][] = []
-  const hereDocs: string[] = []
+  const hereDocs: { end: string; tabs: boolean }[] = []
   let i = 0
 
   // Reads commands up to `close`, the end of a substitution.
@@ -56,15 +56,16 @@ function shellCalls(script: string): string[][] {
       } else if (char === '<' && next === '<') {
         endWord()
         const start = /^<(<|-?[ \t]*\\?(['"]?)([\w.-]+)\2)/.exec(script.slice(i, i + 100))
-        if (start?.[3] !== undefined) hereDocs.push(start[3])
+        if (start?.[3] !== undefined) hereDocs.push({ end: start[3], tabs: start[0].startsWith('<-') })
         i += start?.[0].length ?? 1
       } else if (char === '\n') {
         endCall()
-        for (const end of hereDocs.splice(0)) {
+        for (const { end, tabs } of hereDocs.splice(0)) {
           let line: string | undefined
           while (i < script.length && line !== end) {
             const newline = script.indexOf('\n', i)
-            line = script.slice(i, newline < 0 ? undefined : newline).trim()
+            line = script.slice(i, newline < 0 ? undefined : newline)
+            if (tabs) line = line.replace(/^\t+/, '') // only <<- takes an indented end
             i = newline < 0 ? script.length : newline + 1
           }
         }
@@ -136,12 +137,16 @@ function ghCalls(command: string): string[][] {
   })
 }
 
+// What makes the next word of a `gh api` call its value or a file, not the
+// endpoint.
+const TAKES_VALUE = /^(-[fFHXqtp]|--(field|raw-field|header|method|input|jq|template|preview|hostname|cache)|.*[<>])$/
+
 // Whether a `gh` call opens a pull request: `gh pr create`, or a `gh api` POST
 // to `…/pulls`. `gh api` posts by itself once it has a field to send.
 function opensPullRequest([command, ...args]: readonly string[]): boolean {
   if (command === 'pr') return args[0] === 'create'
   if (command !== 'api') return false
-  if (!args.some(arg => /^[^\s=?]*\/pulls$/.test(arg))) return false
+  if (!args.some((arg, at) => /^[^\s=?<>]*\/pulls$/.test(arg) && !TAKES_VALUE.test(args[at - 1] ?? ''))) return false
   // `-X POST`, `-XPOST`, `--method=POST`, never the text of a field.
   const flag = args.findIndex(arg => /^(-X|--method(=|$))/.test(arg))
   if (flag >= 0) {

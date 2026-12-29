@@ -74,6 +74,7 @@ test('reads a command the way the shell does', () => {
     `git commit -m "$(cat <<'EOF'\nfix: don't "guess\nEOF\n)" # it's done\ngh pr create --fill`,
     `cat > b.md <<EOF && gh api repos/x/y/pulls -f head=x -F body=@b.md\nWe can't\nEOF`,
     `cat <<< "it's"; gh pr create --fill`,
+    `cat <<-EOF\n\tnotes\n\tEOF\ngh pr create --fill`,
   ]) {
     expect({ command, urls: createdPullRequestUrls(command, `${PR_1}\n`) }).toEqual({ command, urls: [PR_1] })
   }
@@ -85,6 +86,7 @@ test('reads a command the way the shell does', () => {
     `gh pr view 1 # not gh pr create`,
     `cat <<'EOF'\ngh pr create --fill\nEOF\ngh pr view 1`,
     `cat <<\\EOF\ngh pr create --fill\nEOF\ngh pr view 1`,
+    `cat <<EOF\n  EOF\ngh pr create --fill\nEOF\ngh pr view 1`,
     `git log --grep 'gh pr create'`,
     `printf '%s\\n' gh pr create --fill`,
   ]) {
@@ -111,6 +113,8 @@ test('spots a pull request opened with gh api', () => {
     `gh api -X PATCH repos/shelltime/cli/pulls/318 -f title=x`,
     `gh api repos/shelltime/cli/pulls/318/comments -f body=x`,
     `gh api repos/shelltime/cli/pulls; echo -f`,
+    `gh api repos/shelltime/cli/issues -f title=x > out/pulls`,
+    `gh api repos/shelltime/cli/issues --input out/pulls`,
   ]) {
     expect(createdPullRequestUrls(command, `${PR_1}\n`)).toEqual([])
   }
