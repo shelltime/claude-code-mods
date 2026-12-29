@@ -161,7 +161,10 @@ const absolute = (path: string, cwd: string, home: string) => {
 }
 
 // A path as a command run in cwd would name it.
-const relative = (path: string, cwd: string) => (path.startsWith(`${cwd}/`) ? path.slice(cwd.length + 1) : path)
+const relative = (path: string, cwd: string) => {
+  const folder = cwd.endsWith('/') ? cwd : `${cwd}/`
+  return path.startsWith(folder) ? path.slice(folder.length) : path
+}
 
 // How a denial names a file. It must not fail once a secret was found.
 async function nameOf($: EngineInterface, path: string): Promise<string> {

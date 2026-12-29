@@ -81,10 +81,17 @@ function argumentsOf(words: Word[]): string[] {
   return args
 }
 
-function patternOf(words: Word[]): string {
+// What a grep looks for; undefined when a file says so.
+function patternOf(words: Word[]): string | undefined {
   const all = texts(words.slice(1))
-  const flag = all.findIndex(arg => arg === '-e' || arg === '--regexp')
-  return (flag < 0 ? argumentsOf(words)[0] : all[flag + 1]) ?? ''
+  const given: string[] = []
+  for (let i = 0; i < all.length && all[i] !== '--'; i++) {
+    const [, flag, value] = /^(-[EFGHLPRTUabchilnoqrsvwxyz0-9]*[ef]|--(?:regexp|file)(?:=|$))(.*)$/s.exec(all[i] ?? '') ?? []
+    if (flag === undefined) continue
+    if (/^--file|^-[^-]*f$/.test(flag)) return
+    given.push(value || (all[++i] ?? ''))
+  }
+  return given.length > 0 ? given.join('|') : (argumentsOf(words)[0] ?? '')
 }
 
 // A glob as the shell, grep and rg read it: * and ? stop at a /, ** doesn't.
@@ -179,6 +186,7 @@ function passed(words: Word[], text: string): string | undefined {
     let pattern: RegExp
     try {
       const raw = patternOf(words)
+      if (raw === undefined) return text
       // A plain grep writes its operators with a backslash.
       const source = name === 'grep' && !hasFlag(words, 'E', /^--extended/) && !hasFlag(words, 'P', /^--perl/) ? raw.replace(/\\([|+?(){}])/g, '$1') : raw
       pattern = new RegExp(source, hasFlag(words, 'i', /^--ignore-case/) ? 'gi' : 'g')
@@ -299,7 +307,7 @@ function sources(command: Command, stages: Command[], known: ReadonlySet<string>
   // These write the files they name.
   if (name === 'tee' || (name === 'sed' && hasFlag(words, 'i', /^--in-place/))) return []
   const isRecursive = GREP.test(name) && (name === 'rg' || name === 'ag' || hasFlag(words, 'r', /^--(dereference-)?recursive/) || hasFlag(words, 'R', /^--dereference/))
-  const hasOwnPattern = / (-e|--regexp|--expression)( |$)/.test(said)
+  const hasOwnPattern = name !== 'jq' && flagsOf(words).some(flag => /^(-[ef]|--(regexp|expression|file)(=|$))/.test(flag))
   const files = argumentsOf(words).slice(HAS_SCRIPT.test(name) && !hasOwnPattern ? 1 : 0)
   const isFolderRead = isRecursive && (name.length > 2 || readsHidden(words))
   if (isFolderRead && files.length === 0) files.push('.')

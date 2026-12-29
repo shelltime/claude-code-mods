@@ -31,6 +31,13 @@ test('stops what prints a secret', () => {
     'cat .env | tee /tmp/copy',
     'cat .env | cut -d= -f2',
     'grep PASSWORD .env',
+    'grep -ePASSWORD .env',
+    'grep -ne PASSWORD .env',
+    'grep --regexp=PASSWORD .env',
+    'grep -e PORT -e PASSWORD .env',
+    'grep -f words .env',
+    'grep -nf words .env',
+    'cat .env | grep --file=words',
     'grep -E "PORT|DB_" .env',
     "grep 'PORT\\|DB_' .env",
     'grep -v PORT .env',
@@ -81,6 +88,8 @@ test('leaves what keeps it out of the output', () => {
     "sed 's/=.*/=***/' .env",
     "awk -F= '{print $1}' .env",
     'grep PORT .env',
+    'grep -ePORT .env',
+    'grep -e PORT -e HOST .env',
     'grep -c PASSWORD .env',
     'grep -q PASSWORD .env && echo yes',
     "grep -o '^[A-Z_]*' .env",
@@ -128,7 +137,10 @@ test('names the files a command reads', () => {
   expect(files('rg KEY')).toEqual([])
   expect(files('rg --hidden KEY src')).toEqual([['src', true]])
   expect(files('rg some-user src')).toEqual([['src', false]])
-  expect(files('grep -e KEY .env')).toEqual([['.env', false]])
+  for (const pattern of ['-e KEY', '-eKEY', '--regexp=KEY', '-f words', '-fkeys', '--file words', '--file=words', '-nf words']) {
+    expect(files(`grep ${pattern} .env`), pattern).toEqual([['.env', false]])
+  }
+  expect(files('jq -e .env package.json')).toEqual([['package.json', false]])
 })
 
 test('reads any text to its end', () => {
