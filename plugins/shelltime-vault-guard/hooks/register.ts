@@ -161,7 +161,7 @@ const absolute = (path: string, cwd: string, home: string) => {
 
 const list = async ($: EngineInterface, dir: string) => {
   try {
-    return (await $.fs.list(dir)).map(({ name, kind }) => ({ path: `${dir}/${name}`, name, kind }))
+    return (await $.fs.list(dir)).map(({ name, kind }) => ({ path: `${dir === '/' ? '' : dir}/${name}`, name, kind }))
   } catch {
     // no such folder: nothing to show
     return []
@@ -184,12 +184,12 @@ async function filesUnder($: EngineInterface, folder: string): Promise<string[]>
 // The files that hold secrets among those a path names: itself, those a * takes
 // in and, for a search through folders, all that is in them.
 async function filesOf($: EngineInterface, { path: given, isFolder, stages }: FileLeak, cwd: string, home: string): Promise<string[]> {
-  const path = absolute(given, cwd, home).replace(/(\/\.?)+$/, '')
+  const path = absolute(given, cwd, home).replace(/(\/\.?)+$/, '') || '/'
   const slash = path.lastIndexOf('/')
   const glob = path.slice(slash + 1)
   // A shell's * leaves out hidden files.
   const named = /[*?]/.test(glob)
-    ? (await list($, path.slice(0, slash)))
+    ? (await list($, path.slice(0, slash) || '/'))
         .filter(({ name }) => matchesGlob(name, glob) && (glob.startsWith('.') || !name.startsWith('.')))
         .map(entry => entry.path)
     : [path]
@@ -311,7 +311,7 @@ export const register: Register = (on, options) => {
       const answer = await next(e)
       const content = answer.deny === undefined && answer.isError !== true ? answer.result.content : undefined
       const name = content === undefined ? undefined : secretInResult(content)
-      return name === undefined ? answer : { deny: fileDenial(name, true) }
+      return name === undefined ? answer : { deny: fileDenial(relative(name, await $.session.cwd()), true) }
     })
   }
 }

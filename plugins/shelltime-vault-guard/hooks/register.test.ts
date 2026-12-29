@@ -51,11 +51,12 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
     return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } }
   })
   on('fs.list', ($, e) => {
-    const under = Object.entries(all).filter(([path]) => path.startsWith(`${e.path}/`))
-    const names = new Set(under.map(([path]) => path.slice(e.path.length + 1).replace(/\/.*/, '')))
+    const dir = e.path === '/' ? '' : e.path
+    const under = Object.entries(all).filter(([path]) => path.startsWith(`${dir}/`))
+    const names = new Set(under.map(([path]) => path.slice(dir.length + 1).replace(/\/.*/, '')))
     return {
       value: [...names].map(name => {
-        const text = all[`${e.path}/${name}`]
+        const text = all[`${dir}/${name}`]
         return { name, kind: text === undefined ? ('dir' as const) : ('file' as const), size: text?.length ?? 0, mtimeMs: 0, isLink: false }
       }),
     }
@@ -260,6 +261,14 @@ test('stops a search that reaches a secret in a folder below', async ($, on) => 
     expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toBeUndefined()
   }
   expect(seen.ran).toHaveLength(5)
+})
+
+test('searches from the top of the disk too', async ($, on) => {
+  world(on, { files: { '/srv/app/.env': ENV } })
+  await start($)
+  for (const command of ['grep -rn OPENAI /', 'grep -rn OPENAI /s*']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('/srv/app/.env')
+  }
 })
 
 test('withholds what Grep found in a secret file, and nothing else', async ($, on) => {
