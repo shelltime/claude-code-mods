@@ -48,14 +48,22 @@ The statusline doesn't need the `shelltime` binary or its daemon. Without a toke
 | quota | the daemon calls Anthropic's usage API with the OAuth token from the Keychain | the rate limits Claude Code already read from its last API response. No Keychain access, works on any OS |
 | daily cost, agent time | the daemon queries ShellTime's API | the same GraphQL query, at most once every 15 s |
 | session → project mapping | sent to ShellTime's API | the same request, once per session and directory |
-| session → pull requests | | `shelltime cc pr`, after `gh pr create` prints a PR URL |
+| session → pull requests | | `shelltime cc pr`, after a tool call that opened one answers with its URL |
 | session end | | one request to ShellTime's API when the session ends |
 
 Like the native statusline, it refreshes as the conversation changes: when you send a prompt, after each tool call, and when a turn ends. It doesn't poll while the session is idle.
 
 ## Pull request links
 
-When a Bash call runs `gh pr create`, the mod reads the PR URLs that `gh` printed on stdout. Commands that chain several `gh pr create` calls are covered too. It then runs:
+The mod looks for the URL of a pull request that a tool call just opened:
+
+- `gh pr create` in Bash: the URLs `gh` printed on stdout. Commands that chain several calls are covered too. When another `gh` call in the same command printed more pull request URLs than were opened, none is linked, since the new one can't be told apart.
+- `gh api repos/<owner>/<repo>/pulls` as a POST in Bash: the URL in what it printed, the whole answer or `--jq .html_url`.
+- `create_pull_request` of the GitHub MCP server, whatever name the server has: the URL in its answer.
+
+If an API call's output names more pull requests than the command opened, the mod links none of them, since it can't tell which is new. When a command prints no URL (`--jq .number`), ShellTime's server can still find the pull request from telemetry if the repository has the ShellTime GitHub App.
+
+For a URL it found, it runs:
 
 ```sh
 shelltime cc pr --session-id <session id> <pr url>...
@@ -64,9 +72,9 @@ shelltime cc pr --session-id <session id> <pr url>...
 The CLI hands the URLs to the ShellTime daemon, which sends them to ShellTime, and they show up on the session. Without a daemon the CLI sends them itself.
 
 - The mod looks for `~/.shelltime/bin/shelltime` first, then `shelltime` on `PATH`.
-- Each URL is sent once per session. If the CLI can't be started, the next `gh pr create` that prints the URL tries again, and the failure goes to Claude Code's debug log.
+- Each URL is sent once per session. If the CLI can't be started, the next call that answers with the URL tries again, and the failure goes to Claude Code's debug log.
 - If the CLI can't be found, or is too old to have `cc pr`, nothing is linked. Errors from the CLI itself (not logged in, server unreachable) go to `~/.shelltime/log.log`.
-- This runs from a `tool.call` hook on Bash, in the background, after the tool returns. It never delays or changes the Bash result Claude sees. Only a call that succeeded counts.
+- This runs from a `tool.call` hook, in the background, after the tool returns. It never delays or changes the result Claude sees. Only a call that succeeded counts.
 - It is not a `PostToolUse` hook because on Team and Enterprise plans Claude Code's built-in `cc-plugin-sec-default` runs before every installed plugin and sends `PostToolUse` (every `classic.*` event) on past them, so such a hook never runs there.
 
 ### Session cost comment
