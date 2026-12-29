@@ -164,6 +164,9 @@ async function load($: EngineInterface, range: RangeKey) {
       project = await loadProject($, config, overview, now)
     } catch (err) {
       logOnce($, 'project', err)
+      // Its last numbers stay, unless they are another range's.
+      const { project: shown } = await read($, view)
+      project = shown?.range === range ? shown : undefined
     }
     if (isLatest()) await patch($, { isLoading: false, project })
   } catch (err) {

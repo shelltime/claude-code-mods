@@ -271,6 +271,27 @@ test('another range keeps the old numbers until its own arrive, and drops a late
   await pane.unmount()
 })
 
+test('a project that fails to load keeps its numbers, in the same range', async ($, on) => {
+  let isDown = false
+  const { clock } = world(on, {
+    answer: sent => {
+      if (sent.variables.id === undefined) return overview()
+      return isDown ? { status: 502, ok: false, headers: {}, text: '' } : project()
+    },
+  })
+  await openPane($, clock)
+  const pane = await mountPane($, 'terminal')
+  isDown = true
+  await pane.press({ key: 'refresh' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeDefined()
+
+  await pane.press({ key: 'range-30d' })
+  await clock.settle()
+  expect(await pane.find({ type: 'Text', text: '$31.20' })).toBeUndefined()
+  await pane.unmount()
+})
+
 test('without a ShellTime token: Claude’s limits, this session and how to connect', async ($, on) => {
   const { clock, requests } = world(on, { token: '' })
   await openPane($, clock)
