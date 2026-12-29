@@ -16,11 +16,13 @@ type World = {
   status?: { list?: number; save?: number }
   files?: Record<string, string>
   isNobody?: boolean
+  // What Claude's Grep finds.
+  found?: string
 }
 
 // The world beneath the plugin: a person who answers, ShellTime's Vault, the
 // files of /work/app, and the engine taking prompts and running tools.
-function world(on: On, { token = 'tok-123', items = [], answer, status = {}, files = {}, isNobody = false }: World = {}) {
+function world(on: On, { token = 'tok-123', items = [], answer, status = {}, files = {}, isNobody = false, found }: World = {}) {
   mock.env(on, { HOME: '/home/me' })
   const seen = {
     questions: [] as { question: string; options: string[] }[],
@@ -48,12 +50,16 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
     if (text === undefined) throw missing(e.path)
     return { value: { kind: 'file', size: text.length, mtimeMs: 0, isLink: false } }
   })
-  on('fs.list', ($, e) => ({
-    value: Object.entries(all).flatMap(([path, text]) => {
-      const name = path.slice(`${e.path}/`.length)
-      return path.startsWith(`${e.path}/`) && !name.includes('/') ? [{ name, kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false }] : []
-    }),
-  }))
+  on('fs.list', ($, e) => {
+    const under = Object.entries(all).filter(([path]) => path.startsWith(`${e.path}/`))
+    const names = new Set(under.map(([path]) => path.slice(e.path.length + 1).replace(/\/.*/, '')))
+    return {
+      value: [...names].map(name => {
+        const text = all[`${e.path}/${name}`]
+        return { name, kind: text === undefined ? ('dir' as const) : ('file' as const), size: text?.length ?? 0, mtimeMs: 0, isLink: false }
+      }),
+    }
+  })
   on('http.fetch', ($, e) => {
     const { method = 'GET', headers = {}, body } = e.init ?? {}
     seen.requests.push({ method, url: e.url, auth: headers.Authorization, ...(body === undefined ? {} : { body: JSON.parse(String(body)) as unknown }) })
@@ -73,7 +79,7 @@ function world(on: On, { token = 'tok-123', items = [], answer, status = {}, fil
   on('tool.call', ($, e) => {
     if (e.tool !== 'AskUserQuestion') {
       seen.ran.push(e.tool)
-      return { result: {} }
+      return { result: found === undefined ? {} : { numFiles: 1, filenames: [], content: found } }
     }
     const [asked] = e.questions
     if (isNobody) return { deny: 'no tool named "AskUserQuestion" in this session' }
@@ -242,6 +248,34 @@ test('runs everything else', async ($, on) => {
     expect((await $.tool.call(call)).deny, JSON.stringify(call)).toBeUndefined()
   }
   expect(seen.ran).toHaveLength(7)
+})
+
+test('stops a search that reaches a secret in a folder below', async ($, on) => {
+  const seen = world(on, { files: { '/work/app/config/dev/.env': ENV, '/work/app/node_modules/x/.env': ENV } })
+  await start($)
+  for (const command of ['grep -rn OPENAI .', 'grep -rn OPENAI', 'grep -rn OPENAI config', 'grep -rn OPENAI conf*', 'rg -uu OPENAI']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toContain('Leave that file out of the search. See the names alone with `cut -d= -f1 config/dev/.env`')
+  }
+  for (const command of ['grep -rn PORT .', 'grep -rn --include=*.ts OPENAI .', 'grep -rln OPENAI .', 'grep -rn OPENAI node_modules/y', 'rg OPENAI']) {
+    expect((await $.tool.call({ tool: 'Bash', command })).deny, command).toBeUndefined()
+  }
+  expect(seen.ran).toHaveLength(5)
+})
+
+test('withholds what Grep found in a secret file, and nothing else', async ($, on) => {
+  world(on, { found: `src/a.ts:3:env.OPENAI_API_KEY\nconfig/.env:2:OPENAI_API_KEY=${OPENAI}` })
+  await start($)
+  for (const path of [{}, { path: '/work/app' }]) {
+    const answer = await $.tool.call({ tool: 'Grep', pattern: 'KEY', output_mode: 'content', ...path })
+    expect(answer.deny).toContain('config/.env')
+    expect(JSON.stringify(answer)).not.toContain(BODY)
+  }
+})
+
+test('leaves what Grep found elsewhere', async ($, on) => {
+  world(on, { found: 'src/a.ts:3:env.OPENAI_API_KEY\nconfig/.env.example:2:OPENAI_API_KEY=' })
+  await start($)
+  expect((await $.tool.call({ tool: 'Grep', pattern: 'KEY', output_mode: 'content' })).deny).toBeUndefined()
 })
 
 test('/vault-guard off lets it all through, on stops it again', async ($, on) => {

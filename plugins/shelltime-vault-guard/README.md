@@ -33,7 +33,7 @@ Claude can't run these, and is told what to do instead:
 
 - commands that print a stored secret: `shelltime vault get NAME --full`, `gh auth token`, `op read`, `aws secretsmanager get-secret-value` and the like
 - `env`, `printenv` and `echo $SOME_TOKEN`
-- reading a file such as `.env`, `.npmrc` or a private key, when it really holds a secret. That goes for `cat` and for Claude's own Read and Grep. An `.env.example` with empty values opens as usual.
+- reading a file such as `.env`, `.npmrc` or a private key, when it really holds a secret. That goes for `cat`, for a search through the folder it is in, and for Claude's own Read and Grep. An `.env.example` with empty values opens as usual.
 
 Commands that only use a secret run as before: `source .env && npm start`, `gh auth token | docker login --password-stdin`, `cut -d= -f1 .env`.
 

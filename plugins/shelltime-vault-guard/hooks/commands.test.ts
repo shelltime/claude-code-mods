@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { findLeaks, leaksFile } from './commands'
+import { findLeaks, leaksFile, searchesFile, secretInResult } from './commands'
 
 const ENV = 'PORT=3000\nDB_PASSWORD=q8Zt3nWv\nAPP_NAME=notes'
 
@@ -14,6 +14,12 @@ test('stops what prints a secret', () => {
     'cat < .env',
     'cd app && cat .env.local 2>/dev/null',
     'sudo head -20 .env',
+    'sudo -u deploy cat .env',
+    'sudo -u deploy -E NODE_ENV=test cat .env',
+    'timeout 5 cat .env',
+    'timeout -s KILL 5 cat .env',
+    'nice -n 5 cat .env',
+    'env -u HOME cat .env',
     'cat .env | sort | head',
     'cat .env | tee /tmp/copy',
     'cat .env | cut -d= -f2',
@@ -59,6 +65,8 @@ test('leaves what keeps it out of the output', () => {
     'cat .env > .env.backup',
     'cp .env .env.local',
     'cat .env | wc -l',
+    'sudo -u deploy ls',
+    'timeout 5',
     'cut -d= -f1 .env',
     'cat .env | cut -d= -f1',
     "sed 's/=.*/=***/' .env",
@@ -117,4 +125,24 @@ test('reads any text to its end', () => {
   for (const command of ['', '"', "'", '$(', '`', '${', '<<', '<<EOF', 'a <', '(((', ')))', 'cat <<EOF\nx', '\\', '| | |', '&&', '$((1+2))', 'a 2>']) {
     expect(findLeaks(command), command).toEqual([])
   }
+})
+
+test('a search reads the files its flags leave in', () => {
+  const reads = (command: string, name = '.env') =>
+    findLeaks(command).some(leak => leak.kind === 'file' && leak.stages[0] !== undefined && searchesFile(leak.stages[0], name))
+  for (const command of ['grep -rn KEY .', 'grep -rn --include=".env*" KEY .', 'grep -rn --exclude=*.md KEY .', 'rg -uu -g "config/**" KEY']) {
+    expect(reads(command), command).toBe(true)
+  }
+  for (const command of ['grep -rn --include="*.ts" KEY .', 'grep -rn --include "*.ts" KEY .', 'grep -rn --exclude=.env KEY .', "rg -uu -g '!.env' KEY", "rg -uu -g '*.ts' KEY"]) {
+    expect(reads(command), command).toBe(false)
+  }
+})
+
+test('finds the secret file a search result shows', () => {
+  expect(secretInResult('src/a.ts:3:const key = env.KEY\nconfig/.env:2:DB_PASSWORD=q8Zt3nWv')).toBe('config/.env')
+  expect(secretInResult('config/.env-2-DB_PASSWORD=q8Zt3nWv')).toBe('config/.env')
+  expect(secretInResult('.env.local:DB_PASSWORD=q8Zt3nWv')).toBe('.env.local')
+  expect(secretInResult('config/.env:1:PORT=3000\nconfig/.env.example:2:DB_PASSWORD=')).toBeUndefined()
+  expect(secretInResult('src/a.ts:3:reads config/.env: DB_PASSWORD=q8Zt3nWv')).toBeUndefined()
+  expect(secretInResult('')).toBeUndefined()
 })

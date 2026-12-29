@@ -2,7 +2,7 @@
 // follows a command's output to its end, so `gh auth token | docker login
 // --password-stdin` and `cut -d= -f1 .env` pass. It guards against accidents: a
 // program made to get around it will.
-import { holdsSecrets, isSecretName } from './secrets'
+import { holdsSecrets, isSecretFile, isSecretName } from './secrets'
 import { parseShell } from './shell'
 import type { Command, Pipeline, Script, Word } from './shell'
 
@@ -87,6 +87,26 @@ function patternOf(words: Word[]): string {
   return (flag < 0 ? argumentsOf(words)[0] : all[flag + 1]) ?? ''
 }
 
+const globPattern = (glob: string) =>
+  new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.')}$`)
+
+// Whether a name matches a shell's * and ?.
+export const matchesGlob = (name: string, glob: string) => globPattern(glob).test(name)
+
+// Whether a search through a folder reads a file of this name, by its --include,
+// --exclude and rg's -g. A glob of a whole path is taken to let it through.
+export function searchesFile({ words }: Command, name: string): boolean {
+  const all = texts(words)
+  const globs = all.flatMap((text, i) => {
+    const [, flag = '', value = all[i + 1] ?? ''] = /^(--include|--exclude|--glob|-g)(?:=(.*))?$/.exec(text) ?? /^(-g)(.+)$/.exec(text) ?? []
+    if (flag === '' || value.includes('/') || /[{[]/.test(value)) return []
+    const isOut = flag === '--exclude' || value.startsWith('!')
+    return [{ isOut, isMatch: matchesGlob(name, value.replace(/^!/, '')) }]
+  })
+  const kept = globs.filter(({ isOut }) => !isOut)
+  return !globs.some(({ isOut, isMatch }) => isOut && isMatch) && (kept.length === 0 || kept.some(({ isMatch }) => isMatch))
+}
+
 // What a filter lets through of a text; undefined when it prints none of it.
 function passed(words: Word[], text: string): string | undefined {
   const name = nameOf(words[0])
@@ -132,18 +152,40 @@ function survives(stages: Command[], text: string): string | undefined {
   return left
 }
 
+// Programs that run the command after them, and their flags whose value is the
+// next word: the -u of `sudo -u deploy cat .env`.
+const WRAPPERS: Record<string, RegExp> = {
+  sudo: /^(-[ACDghpRrTtUu]|--(user|group|host|prompt|chdir|chroot|role|type|other-user|close-from|command-timeout))$/,
+  doas: /^-[Cu]$/,
+  command: /^$/,
+  exec: /^-a$/,
+  builtin: /^$/,
+  nohup: /^$/,
+  nice: /^(-n|--adjustment)$/,
+  stdbuf: /^(-[ioe]|--(input|output|error))$/,
+  xargs: /^(-[adEILnPs]|--(arg-file|delimiter|max-lines|max-args|max-procs|max-chars|replace))$/,
+  env: /^(-[uC]|--(unset|chdir))$/,
+  timeout: /^(-[ks]|--(kill-after|signal))$/,
+}
+
 // The command under sudo, env NAME=value, timeout 5 and the like.
 function unwrap(words: Word[]): Word[] {
   let rest = words
   for (;;) {
     while (/^[A-Za-z_]\w*\+?=/.test(rest[0]?.text ?? '')) rest = rest.slice(1)
     const name = nameOf(rest[0])
-    if (/^(sudo|command|exec|builtin|nohup|nice|doas|stdbuf|xargs)$/.test(name) || (name === 'env' && rest.length > 1)) {
-      const next = rest.findIndex((word, i) => i > 0 && !word.text.startsWith('-') && !/^\w+=/.test(word.text))
-      if (next < 0) return name === 'env' ? rest.slice(0, 1) : rest.slice(1)
-      rest = rest.slice(next)
-    } else if (name === 'timeout') rest = rest.slice(2)
-    else return rest
+    const takesValue = Object.hasOwn(WRAPPERS, name) ? WRAPPERS[name] : undefined
+    if (takesValue === undefined || (name === 'env' && rest.length === 1)) return rest
+    let next = 1
+    for (; next < rest.length; next++) {
+      const { text } = rest[next] ?? { text: '' }
+      if (takesValue.test(text)) next++
+      else if (!text.startsWith('-') && !/^\w+=/.test(text)) break
+    }
+    // The first word after timeout's flags is how long.
+    if (name === 'timeout') next++
+    if (next >= rest.length) return name === 'env' ? rest.slice(0, 1) : []
+    rest = rest.slice(next)
   }
 }
 
@@ -227,4 +269,17 @@ export function leaksFile(path: string, contents: string, stages: Command[]): bo
   if (!holdsSecrets(path, contents)) return false
   const left = survives(stages, contents)
   return left !== undefined && holdsSecrets(path, left)
+}
+
+// The file whose secrets a search's result shows, as the result names it. Its
+// lines are `path:12:text`, with - in place of : around a match.
+export function secretInResult(content: string): string | undefined {
+  const shown = new Map<string, string[]>()
+  for (const row of content.split('\n')) {
+    const end = row.includes(':') ? row.indexOf(':') : row.length
+    const path = [...row.slice(0, end + 1).matchAll(/[:-]/g)].map(({ index }) => row.slice(0, index)).find(isSecretFile)
+    if (path === undefined) continue
+    shown.set(path, [...(shown.get(path) ?? []), row.slice(path.length + 1).replace(/^\d+[:-]/, '')])
+  }
+  return [...shown].find(([path, rows]) => holdsSecrets(path, rows.join('\n')))?.[0]
 }
