@@ -21,7 +21,13 @@
           "path": "plugins/shelltime-vault-guard/.claude-plugin/plugin.json",
           "jsonpath": "$.version"
         },
-        "plugins/shelltime-vault-guard/hooks/api.ts"
+        "plugins/shelltime-vault-guard/hooks/api.ts",
+        {
+          "type": "json",
+          "path": "plugins/shelltime-last-session/.claude-plugin/plugin.json",
+          "jsonpath": "$.version"
+        },
+        "plugins/shelltime-last-session/hooks/api.ts"
       ],
       "changelog-sections": [
         { "type": "feat", "section": "Features" },

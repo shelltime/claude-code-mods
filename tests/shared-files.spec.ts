@@ -5,6 +5,7 @@ import { expect, test } from 'vitest'
 
 const COPIES = {
   'config.ts': import.meta.glob<string>('../plugins/*/hooks/config.ts', { query: '?raw', import: 'default', eager: true }),
+  'repository.ts': import.meta.glob<string>('../plugins/*/hooks/repository.ts', { query: '?raw', import: 'default', eager: true }),
 }
 
 for (const [file, copies] of Object.entries(COPIES)) {
