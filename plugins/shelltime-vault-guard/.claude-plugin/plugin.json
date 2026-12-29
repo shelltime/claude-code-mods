@@ -1,6 +1,6 @@
 {
   "name": "shelltime-vault-guard",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Notices a key pasted into a prompt and offers to save it to ShellTime Vault, so Claude sees only its name. Also stops Claude's commands that would print a secret.",
   "author": {
     "name": "ShellTime",
