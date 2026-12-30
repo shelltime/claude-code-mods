@@ -1,6 +1,6 @@
 {
   "name": "shelltime-usage",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "/shelltime opens a pane with your AI coding spend, what this project cost and the limits of Claude Code, Codex, Grok Build and Antigravity. Also warns you when a Claude limit will run out before it resets.",
   "author": {
     "name": "ShellTime",

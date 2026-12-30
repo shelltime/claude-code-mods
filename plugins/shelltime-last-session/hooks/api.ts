@@ -4,7 +4,7 @@ import type { LastSession } from '../types'
 import type { ShellTimeConfig } from './config'
 import type { ProjectEdge } from './repository'
 
-export const USER_AGENT = 'shelltimeClaudeCodeMod@0.1.4' // x-release-please-version
+export const USER_AGENT = 'shelltimeClaudeCodeMod@0.1.5' // x-release-please-version
 
 // The token `shelltime init` saves in a cloud environment whose proxy signs the
 // requests itself (shelltime/cli model.ProxyInjectedToken).
